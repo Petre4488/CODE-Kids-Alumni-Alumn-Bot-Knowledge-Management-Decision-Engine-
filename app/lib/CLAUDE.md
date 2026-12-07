@@ -26,4 +26,4 @@ Orice modificare schimbă comportamentul tuturor rutelor AI. Păstrează contrac
 `[ESCALATE]`, `[NOTE_PROPOSAL: ...]`, `<thinking>...</thinking>`, blocurile ```mermaid și ```chart,
 precum și regulile anti-halucinație (Verbatim Label Lock, `[Lipsă în documente]`, conflicte între surse).
 Instrucțiunile pentru `pmp_plan` / `note_proposal` / `doc_export` stau în `server/ask-prompt.ts`, iar parsarea în
-`ai-output-parsers.ts` și `AlumnBotView.tsx`. Caută consumatorii cu Grep înainte de a schimba un format.
+`ai-output-parsers.ts` (parserele de server și cele de chat) și `components/alumnbot/MessageContent.tsx`. Caută consumatorii cu Grep înainte de a schimba un format.

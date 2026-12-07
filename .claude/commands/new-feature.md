@@ -23,7 +23,7 @@ Urmează pașii în ordine. Nu sări peste verificare.
    (`getSupabase()`/`getAzureClient()` în handler, `try/catch`, erori în română, validarea body-ului).
 7. **UI.** Componentă nouă în `app/components/` (`'use client'`, named export, Tailwind, texte în română),
    conectată în `app/page.tsx` sau în view-ul părinte; datele prin `fetch('/api/...')` și props.
-   Nu umfla `AlumnBotView.tsx` / `WorkspaceView.tsx` cu logică nouă.
+   Nu umfla `AlumnBotView.tsx` / `WorkspaceView.tsx` cu logică nouă: piese noi în `alumnbot/` / `workspace/`, stare în `app/hooks/`.
 8. **AI (doar dacă e cazul).** Alege cel mai ieftin mod suficient (`rapid` implicit), actualizează
    `app/lib/system-prompt.ts` păstrând tag-urile și formatele existente, loghează tokenuri/cost
    ca rutele existente și respectă guardrails-urile (human-in-the-loop, fără verdicte despre membri).

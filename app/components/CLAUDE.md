@@ -13,18 +13,22 @@
   `postPmp(action, payload)` din `lib/pmp-client.ts` (acțiune nouă → adaugă-o în `PmpAction` din `lib/pmp-types.ts`).
 - **Organizare:** piesele unui feature stau în subfoldere (`controls/` = picker-e reutilizabile:
   `AlumniSearchPicker`, `CalendarRangePicker`; `task-detail/` = piesele lui `TaskDetailModal`; `dashboard/` = panourile lui `DashboardView`; `tasks/` = piesele lui `TasksView`; `shell/` = sidebar și drawer-ul AI; `crm/`, `notes/` = tab-urile respective; `workspace/` = piesele lui `WorkspaceView`,
-  cu `gantt/` și `drawer/`; calculele de timeline în `workspace/timeline-math.ts`). Un fișier per componentă, sub ~400 de linii,
+  cu `gantt/` și `drawer/`; calculele de timeline în `workspace/timeline-math.ts`; `alumnbot/` = piesele
+  chat-ului (`MessageBubble` + cardurile, `DecisionSessionPanel`, `ChatComposer`, `PromptStudioModal`), cu tipurile în
+  `alumnbot/types.ts`). Un fișier per componentă, sub ~400 de linii,
   fără barrel files (`index.ts`). Helperii puri merg în `app/lib/` (ex. `people-utils.ts`).
 - **Stil:** Tailwind 4 (clase utilitare; globale în `app/globals.css`). Culori și etichete pentru
   departamente/priorități din `DEPARTMENTS` și `PRIORITY_META` (`lib/pmp-types.ts`), nu hardcodate.
 - Texte vizibile în română, cu diacritice.
 
-## Fișiere mari
-`AlumnBotView.tsx` are ~3100 linii: caută cu Grep și citește doar secțiunea
-relevantă. Funcționalitate nouă (modal, panou, card) → fișier nou în acest folder, importat de acolo.
+## Chat-ul (`AlumnBotView`)
+`AlumnBotView.tsx` doar compune: starea comună e în `hooks/useChatCore.ts`, iar celelalte hook-uri de chat
+(`useChatSessions`, `useChatNotes`, `useActionPlans`, `useDocExports`, `useCustomTemplates`, `useDecisionEngine`,
+`useAskChat`) primesc obiectul `core` la fiecare render, ca funcțiile să vadă starea curentă. Componentele din
+`alumnbot/` primesc obiectele hook-urilor ca props (`core`, `notes`, `docs`, …). Card nou → fișier nou în `alumnbot/`.
 
 ## Componente speciale
-- `ExcalidrawDiagram.tsx` — browser-only; se încarcă cu `next/dynamic` (vezi `AlumnBotView.tsx`) și
+- `ExcalidrawDiagram.tsx` — browser-only; se încarcă cu `next/dynamic` (vezi `alumnbot/MessageContent.tsx`) și
   importă `@excalidraw/mermaid-to-excalidraw` dinamic. Păstrează pattern-ul; starea se ține în `localStorage`.
 - `StatsChart.tsx` — Recharts; consumă blocurile JSON ```chart emise de AI.
 - Blocurile ```mermaid și ```chart au un contract fix cu `lib/system-prompt.ts` — dacă schimbi
