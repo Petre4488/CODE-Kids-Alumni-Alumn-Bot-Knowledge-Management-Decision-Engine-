@@ -31,7 +31,8 @@ plus verificare manuală în `npm run dev` pentru schimbările de UI.
 ## Structură
 ```text
 app/
-  page.tsx        # SPA-ul principal ('use client'): tab-uri, stare globală, modale
+  page.tsx        # SPA-ul principal ('use client'): compune tab-urile și modalele
+  hooks/          # starea paginii (date PMP, navigație, CRM, notițe, Outlook)
   layout.tsx      # layout root
   api/            # Route Handlers (server)           → vezi app/api/CLAUDE.md
   components/     # views & modale client             → vezi app/components/CLAUDE.md
@@ -53,7 +54,7 @@ clean_docs/       # documentele Markdown sursă pentru RAG (read-only)
   cu prefix `NEXT_PUBLIC_`. Codul client importă din module server doar cu `import type`.
 - **Env:** în `.env.local` (gitignored). Variabile noi → documentează-le în README, secțiunea 7.
 - **Nu edita** `next-env.d.ts`, `.next/`, `package-lock.json` manual; `AGENTS.md` e generat de `next dev`.
-- **Fișiere mari:** `AlumnBotView.tsx`, `WorkspaceView.tsx` (~3100 linii), `page.tsx`.
+- **Fișiere mari:** `AlumnBotView.tsx`, `WorkspaceView.tsx` (~3100 linii).
   Citește doar secțiunea relevantă (Grep → Read cu offset); funcționalitate nouă → fișier nou.
 
 ## Baza de cunoștințe (`clean_docs/`)

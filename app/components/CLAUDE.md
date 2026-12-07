@@ -5,12 +5,14 @@
 - **Date:** doar prin `fetch('/api/...')`. Niciodată Supabase / Azure / Graph direct din componente.
   Din modulele server-only din `lib/` (`outlook-graph`, `live-crm-context`, `lib/server/**`) și din
   `app/api/**` se importă **doar** `import type`.
-- **Stare globală** (people, projects, tasks, notes, events, …) trăiește în `app/page.tsx` și
-  coboară prin props, împreună cu callback-uri de reîncărcare. Nu crea copii paralele ale ei.
+- **Stare globală** (people, projects, tasks, notes, events, …) vine din `hooks/usePmpData.ts`, apelat în
+  `app/page.tsx`, și coboară prin props cu `loadPmpData`. Nu crea copii paralele ale ei.
+- Starea care trebuie să supraviețuiască schimbării de tab (filtre CRM, ciorne de notițe) stă în
+  hook-uri din `app/hooks/` apelate în pagină, nu în componenta tab-ului (care se demontează).
 - Mutările CRM/PM merg prin `POST /api/pmp` cu `{ action: '...', ... }`. În cod nou folosește
   `postPmp(action, payload)` din `lib/pmp-client.ts` (acțiune nouă → adaugă-o în `PmpAction` din `lib/pmp-types.ts`).
 - **Organizare:** piesele unui feature stau în subfoldere (`controls/` = picker-e reutilizabile:
-  `AlumniSearchPicker`, `CalendarRangePicker`; `task-detail/` = piesele lui `TaskDetailModal`; `dashboard/` = panourile lui `DashboardView`; `tasks/` = piesele lui `TasksView`). Un fișier per componentă, sub ~400 de linii,
+  `AlumniSearchPicker`, `CalendarRangePicker`; `task-detail/` = piesele lui `TaskDetailModal`; `dashboard/` = panourile lui `DashboardView`; `tasks/` = piesele lui `TasksView`; `shell/` = sidebar și drawer-ul AI; `crm/`, `notes/` = tab-urile respective). Un fișier per componentă, sub ~400 de linii,
   fără barrel files (`index.ts`). Helperii puri merg în `app/lib/` (ex. `people-utils.ts`).
 - **Stil:** Tailwind 4 (clase utilitare; globale în `app/globals.css`). Culori și etichete pentru
   departamente/priorități din `DEPARTMENTS` și `PRIORITY_META` (`lib/pmp-types.ts`), nu hardcodate.

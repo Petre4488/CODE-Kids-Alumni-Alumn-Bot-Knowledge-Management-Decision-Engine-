@@ -4,7 +4,7 @@ Fiecare modul are o „zonă” clară. Nu le amesteca:
 
 | Zonă | Fișiere | Regulă |
 | --- | --- | --- |
-| **shared** | `pmp-types.ts`, `model-router.ts`, `people-utils.ts`, `date-utils.ts`, `decision-types.ts`, `ai-types.ts`, `ai-output-parsers.ts`, `summaries.ts`, `task-grouping.ts`, `quick-add.ts` | Fără Node APIs, fără Supabase/Azure, fără secrete. Importabile din client și server. |
+| **shared** | `pmp-types.ts`, `model-router.ts`, `people-utils.ts`, `date-utils.ts`, `decision-types.ts`, `ai-types.ts`, `ai-output-parsers.ts`, `summaries.ts`, `task-grouping.ts`, `quick-add.ts`, `ui-types.ts` | Fără Node APIs, fără Supabase/Azure, fără secrete. Importabile din client și server. |
 | **server-only** | `live-crm-context.ts`, `outlook-graph.ts`, `system-prompt.ts`, tot din `server/` (`clients`, `rag`, `usage`, `web-search`, `ask-*`, `decision-*`, `docx/`, `pmp/`) | Folosite doar din `app/api/**`. Clientul le importă cel mult cu `import type`. |
 | **client-only** | `pmp-client.ts`, `gantt-export/` (intrare: `export.ts`) | Folosește `window` / `document` / `alert`; nu-l importa din rute. |
 
