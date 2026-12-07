@@ -1508,6 +1508,9 @@ export default function AlumniCommandCenter() {
       {/* JIRA / ASANA TASK DETAIL MODAL */}
       {activeTaskModal && (
         <TaskDetailModal
+          // key: remontăm modalul la schimbarea task-ului (ex. click pe subtask),
+          // altfel draft-ul din useState rămâne cel al task-ului anterior.
+          key={activeTaskModal.id}
           task={activeTaskModal}
           allTasks={tasks}
           projects={projects}
