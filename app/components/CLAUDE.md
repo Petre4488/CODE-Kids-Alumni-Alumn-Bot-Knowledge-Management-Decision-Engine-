@@ -12,14 +12,15 @@
 - Mutările CRM/PM merg prin `POST /api/pmp` cu `{ action: '...', ... }`. În cod nou folosește
   `postPmp(action, payload)` din `lib/pmp-client.ts` (acțiune nouă → adaugă-o în `PmpAction` din `lib/pmp-types.ts`).
 - **Organizare:** piesele unui feature stau în subfoldere (`controls/` = picker-e reutilizabile:
-  `AlumniSearchPicker`, `CalendarRangePicker`; `task-detail/` = piesele lui `TaskDetailModal`; `dashboard/` = panourile lui `DashboardView`; `tasks/` = piesele lui `TasksView`; `shell/` = sidebar și drawer-ul AI; `crm/`, `notes/` = tab-urile respective). Un fișier per componentă, sub ~400 de linii,
+  `AlumniSearchPicker`, `CalendarRangePicker`; `task-detail/` = piesele lui `TaskDetailModal`; `dashboard/` = panourile lui `DashboardView`; `tasks/` = piesele lui `TasksView`; `shell/` = sidebar și drawer-ul AI; `crm/`, `notes/` = tab-urile respective; `workspace/` = piesele lui `WorkspaceView`,
+  cu `gantt/` și `drawer/`; calculele de timeline în `workspace/timeline-math.ts`). Un fișier per componentă, sub ~400 de linii,
   fără barrel files (`index.ts`). Helperii puri merg în `app/lib/` (ex. `people-utils.ts`).
 - **Stil:** Tailwind 4 (clase utilitare; globale în `app/globals.css`). Culori și etichete pentru
   departamente/priorități din `DEPARTMENTS` și `PRIORITY_META` (`lib/pmp-types.ts`), nu hardcodate.
 - Texte vizibile în română, cu diacritice.
 
 ## Fișiere mari
-`AlumnBotView.tsx` și `WorkspaceView.tsx` au ~3100 linii: caută cu Grep și citește doar secțiunea
+`AlumnBotView.tsx` are ~3100 linii: caută cu Grep și citește doar secțiunea
 relevantă. Funcționalitate nouă (modal, panou, card) → fișier nou în acest folder, importat de acolo.
 
 ## Componente speciale

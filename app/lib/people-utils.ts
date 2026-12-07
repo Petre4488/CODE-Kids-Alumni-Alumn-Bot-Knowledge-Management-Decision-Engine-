@@ -23,3 +23,13 @@ export function isCoreVlad(p: Person): boolean {
     (n.includes('vlad') && (p.role === 'Monitorizare' || p.department === 'Board'))
   );
 }
+
+/** Inițialele primelor două cuvinte din nume (pentru avatare). */
+export function getInitials(name: string): string {
+  return name
+    .split(' ')
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((p) => p[0]?.toUpperCase() || '')
+    .join('');
+}
