@@ -22,7 +22,9 @@ Verifică semnăturile în `node_modules/next/dist/docs/` (Next 16). Exemplu: î
 - `sessions/`, `sessions/[id]/` — persistența chat-urilor și a `decision_state`.
 - `pmp/` — **toate** operațiile CRM/PM într-un singur `POST` cu dispatch pe `body.action`
   (`create_task`, `update_project`, `import_excel`, `execute_ai_plan`, …); `GET` = dataset complet.
-  Acțiune nouă = ramură nouă `if (action === '...')`; nu crea rute paralele pentru CRUD PMP.
+  Handler-ele stau în `lib/server/pmp/` pe domenii (`projects`, `tasks`, `task-bulk`, `notes`, `people`,
+  `import`, `crm`). Acțiune nouă = nume în `PmpAction` (`lib/pmp-types.ts`) + `PmpHandler` în fișierul
+  domeniului + intrare în `HANDLERS` din `pmp/route.ts`; nu crea rute paralele pentru CRUD PMP.
 - `pmp/extract-actions/` — extragere de acțiuni cu LLM; `docs/` — șabloane DOCX/XLSX (Storage
   `doc-templates`) și generare; `outlook/` — OAuth Microsoft + evenimente (logica în `lib/outlook-graph.ts`).
 

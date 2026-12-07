@@ -13,12 +13,12 @@ Urmează pașii în ordine. Nu sări peste verificare.
    `app/lib`, `scripts`). Pentru orice API Next folosit (route handlers, `params`, caching, `next/dynamic`),
    citește ghidul relevant din `node_modules/next/dist/docs/`.
 3. **Caută ce poți refolosi.** Tipuri și constante în `app/lib/pmp-types.ts`, acțiuni existente în
-   `app/api/pmp/route.ts`, logica de modele în `app/lib/model-router.ts`, componente/modale similare în
+   `app/lib/server/pmp/`, logica de modele în `app/lib/model-router.ts`, componente/modale similare în
    `app/components/`. Nu duplica.
 4. **Date (Supabase).** Dacă e nevoie de tabel, coloană, index sau RPC nou: scrie SQL-ul și cere-i
    utilizatorului să-l ruleze în Supabase (în repo nu există migrații). Nu presupune că schema există deja.
 5. **Tipuri.** Adaugă/actualizează tipurile de domeniu în `app/lib/pmp-types.ts` (snake_case ca în DB).
-6. **Backend.** CRUD CRM/PM → ramură nouă `if (action === '...')` în `app/api/pmp/route.ts`.
+6. **Backend.** CRUD CRM/PM → acțiune nouă: nume în `PmpAction`, handler în `app/lib/server/pmp/`, intrare în `HANDLERS` din `app/api/pmp/route.ts`.
    Altceva → rută nouă `app/api/<nume>/route.ts` după pattern-ul din `app/api/CLAUDE.md`
    (`getSupabase()`/`getAzureClient()` în handler, `try/catch`, erori în română, validarea body-ului).
 7. **UI.** Componentă nouă în `app/components/` (`'use client'`, named export, Tailwind, texte în română),
