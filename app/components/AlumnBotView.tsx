@@ -7,6 +7,7 @@ import { TemplatesModal, DocTemplateItem } from './TemplatesModal';
 import { THINKING_MODES, ThinkingMode } from '../lib/model-router';
 import { DEPARTMENTS, DepartmentKey, Person, Project } from '../lib/pmp-types';
 import type { AiActionPlan, AiDocExport, AiProposedTask } from '../api/ask/route';
+import type { ResearchCache, SourceDoc, UsedNote, WebSource } from '../lib/decision-types';
 
 const ExcalidrawDiagram = dynamic(
   () => import('./ExcalidrawDiagram').then((mod) => mod.ExcalidrawDiagram),
@@ -26,22 +27,6 @@ interface TokenUsage {
   completionTokens: number;
   totalTokens: number;
   estimatedCostUsd: number;
-}
-
-interface SourceDoc {
-  title: string;
-  department: string | null;
-  similarity: number;
-}
-
-interface UsedNote {
-  content: string;
-  date: string;
-}
-
-interface WebSource {
-  title: string;
-  url: string;
 }
 
 interface ModelInfo {
@@ -66,16 +51,6 @@ interface Message {
   webSources?: WebSource[];
   modelInfo?: ModelInfo;
   usage?: TokenUsage;
-}
-
-interface ResearchCache {
-  docContext: string;
-  notesContext: string;
-  webContext: string;
-  sources: SourceDoc[];
-  notesUsed: UsedNote[];
-  webSources: WebSource[];
-  foundInKb: boolean;
 }
 
 interface DecisionStepRecord {

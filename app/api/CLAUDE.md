@@ -7,9 +7,10 @@ Verifică semnăturile în `node_modules/next/dist/docs/` (Next 16). Exemplu: î
 
 ## Pattern obligatoriu
 - `NextRequest` / `NextResponse` din `next/server`.
-- Clienții se creează prin funcții în handler — `getSupabase()` (URL + `SUPABASE_SECRET_KEY`) și
-  `getAzureClient()` (`apiVersion: '2025-04-01-preview'`) — nu la nivel de modul în cod nou
-  (evită erori la build când lipsesc env-uri). Unele rute vechi încă au client la nivel de modul.
+- Clienții vin din `lib/server/clients.ts` (`getSupabase()`, `getAzureClient()`) și se creează în handler,
+  nu la nivel de modul (evită erori la build când lipsesc env-uri). Unele rute vechi încă au propriul client.
+- Refolosește `lib/server/`: `rag.ts` (embedding + căutare), `web-search.ts` (Tavily),
+  `usage.ts` (cost + `chat_logs`). Ruta orchestrează; prompturile și logica stau în `lib/server/`.
 - Tot handler-ul în `try/catch`; eroare → `NextResponse.json({ error: message }, { status })`,
   cu `err instanceof Error ? err.message : '<mesaj în română>'`.
 - Validează și normalizează explicit body-ul (default-uri, `Number(...)`, `Array.isArray`, enum-uri
@@ -28,7 +29,7 @@ Verifică semnăturile în `node_modules/next/dist/docs/` (Next 16). Exemplu: î
 ## LLM
 - Alege modelul prin `resolveModelConfig()` din `lib/model-router.ts`; curăță răspunsul cu
   `stripThinkingBlock()`; promptul de bază e `ALUMNI_PM_SYSTEM_PROMPT`.
-- Loghează tokenuri și cost în `chat_logs` ca în `ask/` și `decision/`.
+- Loghează tokenuri și cost cu `estimateCostUsd()` + `logChatUsage()` (`lib/server/usage.ts`).
 - Tavily doar când utilizatorul a activat `/web`. Cheile nu ajung niciodată în răspunsul JSON.
 
 ## Tipuri exportate din rute

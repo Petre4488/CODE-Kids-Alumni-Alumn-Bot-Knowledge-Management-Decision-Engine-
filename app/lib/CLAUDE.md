@@ -4,8 +4,8 @@ Fiecare modul are o „zonă” clară. Nu le amesteca:
 
 | Zonă | Fișiere | Regulă |
 | --- | --- | --- |
-| **shared** | `pmp-types.ts`, `model-router.ts`, `people-utils.ts`, `date-utils.ts` | Fără Node APIs, fără Supabase/Azure, fără secrete. Importabile din client și server. |
-| **server-only** | `live-crm-context.ts`, `outlook-graph.ts`, `system-prompt.ts`, tot din `server/` (ex. `server/docx/`) | Folosite doar din `app/api/**`. Clientul le importă cel mult cu `import type`. |
+| **shared** | `pmp-types.ts`, `model-router.ts`, `people-utils.ts`, `date-utils.ts`, `decision-types.ts` | Fără Node APIs, fără Supabase/Azure, fără secrete. Importabile din client și server. |
+| **server-only** | `live-crm-context.ts`, `outlook-graph.ts`, `system-prompt.ts`, tot din `server/` (`clients`, `rag`, `usage`, `web-search`, `decision-*`, `docx/`) | Folosite doar din `app/api/**`. Clientul le importă cel mult cu `import type`. |
 | **client-only** | `gantt-export/` (intrare: `export.ts`) | Folosește `window` / `document` / `alert`; nu-l importa din rute. |
 
 - Un modul shared nu importă niciodată unul server-only sau client-only.
