@@ -223,3 +223,97 @@ export function extractDocExport(
     return { cleanAnswer: rawText, docExport: null };
   }
 }
+
+// ---------------------------------------------------------------------------
+// Parsere folosite de chat (client). `extractClientDocExport` e intenționat mai
+// tolerant decât `extractDocExport` de pe server: recuperează blocuri doc_export
+// rămase în mesaje vechi sau scrise fără fence.
+// ---------------------------------------------------------------------------
+
+function extractTag(rawContent: string, tagName: string): {
+  cleanContent: string;
+  extracted: string | null;
+} {
+  const regex = new RegExp(`\\[${tagName}:\\s*([\\s\\S]*?)\\]`);
+  const match = rawContent.match(regex);
+  if (!match) {
+    return { cleanContent: rawContent, extracted: null };
+  }
+  const cleanContent = rawContent.replace(regex, '').trim();
+  return { cleanContent, extracted: match[1].trim() };
+}
+
+export function extractNoteProposal(rawContent: string): {
+  cleanContent: string;
+  extracted: string | null;
+} {
+  const blockRegex = /```\s*note_proposal\s*([\s\S]*?)```/i;
+  const blockMatch = rawContent.match(blockRegex);
+  if (blockMatch) {
+    const cleanContent = rawContent.replace(blockRegex, '').trim();
+    const cleanedNote = blockMatch[1].replace(/\*\*/g, '').trim();
+    return { cleanContent, extracted: cleanedNote || null };
+  }
+
+  const legacy = extractTag(rawContent, 'NOTE_PROPOSAL');
+  return {
+    cleanContent: legacy.cleanContent,
+    extracted: legacy.extracted ? legacy.extracted.replace(/\*\*/g, '').trim() : null,
+  };
+}
+
+export function extractFinalDecisionSummary(rawContent: string): {
+  cleanContent: string;
+  extracted: string | null;
+} {
+  const blockRegex = /```\s*final_decision_summary\s*([\s\S]*?)```/i;
+  const blockMatch = rawContent.match(blockRegex);
+  if (blockMatch) {
+    const cleanContent = rawContent.replace(blockRegex, '').trim();
+    const cleaned = blockMatch[1].replace(/\*\*/g, '').trim();
+    return { cleanContent, extracted: cleaned || null };
+  }
+  return extractTag(rawContent, 'FINAL_DECISION_SUMMARY');
+}
+
+export function extractClientDocExport(rawContent: string): {
+  cleanContent: string;
+  docExport: AiDocExport | null;
+} {
+  const bareMatch = rawContent.match(
+    /(?:```\s*doc_export\s*|(?:\*\*|__)?\bdoc_export\b(?:\*\*|__)?\s*:?\s*)\{/i
+  );
+  if (!bareMatch || bareMatch.index === undefined) {
+    return { cleanContent: rawContent, docExport: null };
+  }
+
+  const braceStart = bareMatch.index + bareMatch[0].length - 1;
+  const balanced = extractBalancedJson(rawContent, braceStart);
+  if (!balanced) return { cleanContent: rawContent, docExport: null };
+  const { jsonStr, endIdx } = balanced;
+
+  try {
+    const parsed = JSON.parse(jsonStr);
+    if (!parsed || (!parsed.docxData && !parsed.xlsxData)) {
+      return { cleanContent: rawContent, docExport: null };
+    }
+    const trailingFence = rawContent.slice(endIdx).match(/^\s*```/);
+    const finalEnd = endIdx + (trailingFence ? trailingFence[0].length : 0);
+    const cleanContent = (
+      rawContent.slice(0, bareMatch.index) + rawContent.slice(finalEnd)
+    ).trim();
+
+    return {
+      cleanContent,
+      docExport: {
+        fileType: parsed.fileType === 'xlsx' ? 'xlsx' : 'docx',
+        suggestedTemplateId: parsed.suggestedTemplateId || null,
+        fileName: String(parsed.fileName || 'Document_Alumni'),
+        docxData: parsed.docxData || undefined,
+        xlsxData: parsed.xlsxData || undefined,
+      },
+    };
+  } catch {
+    return { cleanContent: rawContent, docExport: null };
+  }
+}
