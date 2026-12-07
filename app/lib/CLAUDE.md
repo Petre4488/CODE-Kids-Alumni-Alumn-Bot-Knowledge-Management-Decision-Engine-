@@ -4,8 +4,8 @@ Fiecare modul are o „zonă” clară. Nu le amesteca:
 
 | Zonă | Fișiere | Regulă |
 | --- | --- | --- |
-| **shared** | `pmp-types.ts`, `model-router.ts`, `people-utils.ts`, `date-utils.ts`, `decision-types.ts` | Fără Node APIs, fără Supabase/Azure, fără secrete. Importabile din client și server. |
-| **server-only** | `live-crm-context.ts`, `outlook-graph.ts`, `system-prompt.ts`, tot din `server/` (`clients`, `rag`, `usage`, `web-search`, `decision-*`, `docx/`) | Folosite doar din `app/api/**`. Clientul le importă cel mult cu `import type`. |
+| **shared** | `pmp-types.ts`, `model-router.ts`, `people-utils.ts`, `date-utils.ts`, `decision-types.ts`, `ai-types.ts`, `ai-output-parsers.ts` | Fără Node APIs, fără Supabase/Azure, fără secrete. Importabile din client și server. |
+| **server-only** | `live-crm-context.ts`, `outlook-graph.ts`, `system-prompt.ts`, tot din `server/` (`clients`, `rag`, `usage`, `web-search`, `ask-*`, `decision-*`, `docx/`) | Folosite doar din `app/api/**`. Clientul le importă cel mult cu `import type`. |
 | **client-only** | `gantt-export/` (intrare: `export.ts`) | Folosește `window` / `document` / `alert`; nu-l importa din rute. |
 
 - Un modul shared nu importă niciodată unul server-only sau client-only.
@@ -25,4 +25,5 @@ Câmpurile oglindesc coloanele din Supabase (snake_case); schimbările de schem�
 Orice modificare schimbă comportamentul tuturor rutelor AI. Păstrează contractele parsate în cod:
 `[ESCALATE]`, `[NOTE_PROPOSAL: ...]`, `<thinking>...</thinking>`, blocurile ```mermaid și ```chart,
 precum și regulile anti-halucinație (Verbatim Label Lock, `[Lipsă în documente]`, conflicte între surse).
-Caută consumatorii cu Grep (`ask/`, `decision/`, `AlumnBotView.tsx`) înainte de a schimba un format.
+Instrucțiunile pentru `pmp_plan` / `note_proposal` / `doc_export` stau în `server/ask-prompt.ts`, iar parsarea în
+`ai-output-parsers.ts` și `AlumnBotView.tsx`. Caută consumatorii cu Grep înainte de a schimba un format.

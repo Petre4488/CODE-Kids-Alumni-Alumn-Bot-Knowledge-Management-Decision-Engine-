@@ -6,7 +6,8 @@ import { StatsChart } from './StatsChart';
 import { TemplatesModal, DocTemplateItem } from './TemplatesModal';
 import { THINKING_MODES, ThinkingMode } from '../lib/model-router';
 import { DEPARTMENTS, DepartmentKey, Person, Project } from '../lib/pmp-types';
-import type { AiActionPlan, AiDocExport, AiProposedTask } from '../api/ask/route';
+import { extractBalancedJson } from '../lib/ai-output-parsers';
+import type { AiActionPlan, AiDocExport, AiProposedTask } from '../lib/ai-types';
 import type { ResearchCache, SourceDoc, UsedNote, WebSource } from '../lib/decision-types';
 
 const ExcalidrawDiagram = dynamic(
@@ -228,34 +229,12 @@ function extractClientDocExport(rawContent: string): {
   }
 
   const braceStart = bareMatch.index + bareMatch[0].length - 1;
-  let depth = 0;
-  let inString = false;
-  let escaped = false;
-  let endIdx = -1;
-
-  for (let i = braceStart; i < rawContent.length; i++) {
-    const ch = rawContent[i];
-    if (inString) {
-      if (escaped) escaped = false;
-      else if (ch === '\\') escaped = true;
-      else if (ch === '"') inString = false;
-    } else {
-      if (ch === '"') inString = true;
-      else if (ch === '{') depth++;
-      else if (ch === '}') {
-        depth--;
-        if (depth === 0) {
-          endIdx = i + 1;
-          break;
-        }
-      }
-    }
-  }
-
-  if (endIdx === -1) return { cleanContent: rawContent, docExport: null };
+  const balanced = extractBalancedJson(rawContent, braceStart);
+  if (!balanced) return { cleanContent: rawContent, docExport: null };
+  const { jsonStr, endIdx } = balanced;
 
   try {
-    const parsed = JSON.parse(rawContent.slice(braceStart, endIdx));
+    const parsed = JSON.parse(jsonStr);
     if (!parsed || (!parsed.docxData && !parsed.xlsxData)) {
       return { cleanContent: rawContent, docExport: null };
     }

@@ -33,5 +33,4 @@ Verifică semnăturile în `node_modules/next/dist/docs/` (Next 16). Exemplu: î
 - Tavily doar când utilizatorul a activat `/web`. Cheile nu ajung niciodată în răspunsul JSON.
 
 ## Tipuri exportate din rute
-Tipurile exportate aici (ex. `ExtractedActionProposal`, `AiActionPlan`) se importă în client doar
-cu `import type`. Dacă le folosesc mai multe module, mută-le în `app/lib/`.
+Tipurile exportate aici (ex. `ExtractedActionProposal`) se importă în client doar cu `import type`. Dacă le folosesc mai multe module, mută-le în `app/lib/`.
