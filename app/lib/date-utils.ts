@@ -15,3 +15,8 @@ export function addMonthsFirstDay(baseYear: number, baseMonthZero: number, offse
 export function monthLastDay(year: number, monthZero: number): string {
   return new Date(Date.UTC(year, monthZero + 1, 0)).toISOString().slice(0, 10);
 }
+
+export function addDays(isoDate: string, days: number): string {
+  const [y, m, d] = isoDate.split('-').map(Number);
+  return new Date(Date.UTC(y, m - 1, d + days)).toISOString().slice(0, 10);
+}
