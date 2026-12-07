@@ -111,34 +111,40 @@ export const batchUpdateTasks: PmpHandler = async (body, supabase) => {
     return NextResponse.json({ error: 'Niciun task selectat.' }, { status: 400 });
   }
 
-  const { data: existingTasks } = await supabase
+  const { data: existingTasks, error: readErr } = await supabase
     .from('tasks')
     .select('*')
     .in('id', ids);
+  if (readErr) return NextResponse.json({ error: readErr.message }, { status: 500 });
   const list = (existingTasks as TaskItem[]) || [];
   const affectedProjectIds = new Set<string>(
     list.map((t) => t.project_id).filter((id): id is string => Boolean(id))
   );
 
   if (operation === 'done') {
-    await supabase
+    const { error } = await supabase
       .from('tasks')
       .update({ status: 'done', completed_at: new Date().toISOString() })
       .in('id', ids);
+    if (error) return NextResponse.json({ error: error.message }, { status: 500 });
   } else if (operation === 'today' || operation === 'tomorrow') {
     const offset = operation === 'tomorrow' ? 86400000 : 0;
     const targetDate = new Date(Date.now() + offset).toISOString().slice(0, 10);
-    await supabase
+    const { error } = await supabase
       .from('tasks')
       .update({ start_date: targetDate, deadline: targetDate })
       .in('id', ids);
+    if (error) return NextResponse.json({ error: error.message }, { status: 500 });
   } else if (operation === 'pm_sync') {
-    await supabase.from('tasks').update({ needs_pm_sync: true }).in('id', ids);
+    const { error } = await supabase.from('tasks').update({ needs_pm_sync: true }).in('id', ids);
+    if (error) return NextResponse.json({ error: error.message }, { status: 500 });
   } else if (operation === 'delete') {
+    const { error } = await supabase.from('tasks').delete().in('id', ids);
+    if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+    // Outlook abia după ștergerea din DB: dacă ea eșuează, evenimentele rămân
     for (const t of list) {
       await deleteOutlookEvent(t.outlook_event_id);
     }
-    await supabase.from('tasks').delete().in('id', ids);
   } else if (operation === 'group_project') {
     const projTitle = String(body.projectTitle || 'Proiect Nou').trim();
     const dept = normalizeDepartment(body.department || list[0]?.department || 'Board');
@@ -161,7 +167,15 @@ export const batchUpdateTasks: PmpHandler = async (body, supabase) => {
         { status: 500 }
       );
     }
-    await supabase.from('tasks').update({ project_id: newProj.id }).in('id', ids);
+    const { error: moveErr } = await supabase
+      .from('tasks')
+      .update({ project_id: newProj.id })
+      .in('id', ids);
+    if (moveErr) {
+      // nu lăsăm în urmă un proiect gol
+      await supabase.from('projects').delete().eq('id', newProj.id);
+      return NextResponse.json({ error: moveErr.message }, { status: 500 });
+    }
     affectedProjectIds.add(newProj.id);
   }
 

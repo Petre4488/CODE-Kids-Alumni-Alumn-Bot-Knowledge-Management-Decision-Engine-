@@ -22,11 +22,19 @@ export function BatchActionBar({ selectedIdList, setSelectedIds, onRefresh }: Ba
     if (selectedIdList.length === 0 || batchBusy) return;
     setBatchBusy(true);
     try {
-      await postPmp('batch_update_tasks', { ids: selectedIdList, operation, ...extra });
+      const res = await postPmp('batch_update_tasks', { ids: selectedIdList, operation, ...extra });
+      if (!res.ok) {
+        // selecția rămâne, ca acțiunea să poată fi reîncercată
+        const data: { error?: string } = await res.json().catch(() => ({}));
+        alert(`Modificarea nu s-a salvat: ${data.error || 'eroare de server.'}`);
+        return;
+      }
       setSelectedIds({});
       setGroupingModalOpen(false);
       setGroupProjectTitle('');
       await onRefresh();
+    } catch {
+      alert('Modificarea nu s-a salvat: serverul nu răspunde.');
     } finally {
       setBatchBusy(false);
     }
