@@ -6,16 +6,20 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "typecheck": "tsc --noEmit"
   },
   "dependencies": {
     "@excalidraw/excalidraw": "^0.18.1",
     "@excalidraw/mermaid-to-excalidraw": "^3.6.0",
     "@supabase/supabase-js": "^2.119.2",
+    "docxtemplater": "^3.71.1",
     "dotenv": "^18.0.10",
+    "exceljs": "^4.4.0",
     "googleapis": "^190.0.0",
     "next": "16.4.6",
     "openai": "^7.62.0",
+    "pizzip": "^3.3.0",
     "react": "19.3.0",
     "react-dom": "19.3.0",
     "recharts": "^3.11.0",

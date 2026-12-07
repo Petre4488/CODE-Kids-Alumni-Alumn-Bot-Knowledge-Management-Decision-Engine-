@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   DEPARTMENTS,
   DepartmentKey,
@@ -14,6 +14,11 @@ import {
   TaskItem,
 } from '../lib/pmp-types';
 import type { OutlookCalendarEvent } from '../lib/outlook-graph';
+import {
+  exportGanttDocument,
+  GanttExportRange,
+  GanttExportTheme,
+} from '../lib/gantt-export';
 import { AlumniSearchPicker, CalendarRangePicker } from './SmartControls';
 
 type WorkspaceMode = 'gantt' | 'kanban' | 'calendar' | 'database';
@@ -24,6 +29,8 @@ interface TimelineColumn {
   key: string;
   label: string;
   subLabel?: string;
+  yearTag?: string;
+  isYearStart?: boolean;
   startIso: string;
   endIso: string;
   isCurrent: boolean;
@@ -59,7 +66,47 @@ const KANBAN_COLUMNS: {
   { id: 'done', label: 'Done', dot: 'bg-emerald-400' },
 ];
 
-const MONTHS_SHORT = ['Ian', 'Feb', 'Mar', 'Apr', 'Mai', 'Iun', 'Iul', 'Aug', 'Sep', 'Oct', 'Noi', 'Dec'];
+const MONTHS_SHORT = [
+  'Ian',
+  'Feb',
+  'Mar',
+  'Apr',
+  'Mai',
+  'Iun',
+  'Iul',
+  'Aug',
+  'Sep',
+  'Oct',
+  'Noi',
+  'Dec',
+];
+
+const MONTHS_FULL = [
+  'Ianuarie',
+  'Februarie',
+  'Martie',
+  'Aprilie',
+  'Mai',
+  'Iunie',
+  'Iulie',
+  'August',
+  'Septembrie',
+  'Octombrie',
+  'Noiembrie',
+  'Decembrie',
+];
+
+const LEFT_COL_WIDTH = 310;
+
+const ZOOM_CONFIG: Record<
+  ZoomScale,
+  { colWidth: number; initPast: number; initFuture: number; stepUnits: number }
+> = {
+  day: { colWidth: 64, initPast: 14, initFuture: 75, stepUnits: 30 },
+  week: { colWidth: 42, initPast: 21, initFuture: 120, stepUnits: 45 },
+  month: { colWidth: 96, initPast: 8, initFuture: 48, stepUnits: 20 },
+  year: { colWidth: 112, initPast: 4, initFuture: 26, stepUnits: 12 },
+};
 
 function addDays(isoDate: string, days: number): string {
   const [y, m, d] = isoDate.split('-').map(Number);
@@ -105,22 +152,46 @@ export function WorkspaceView({
   onOpenTaskModal,
 }: WorkspaceViewProps) {
   const [viewMode, setViewMode] = useState<WorkspaceMode>('gantt');
-  const [zoomScale, setZoomScale] = useState<ZoomScale>('week');
+  const [zoomScale, setZoomScale] = useState<ZoomScale>('year');
   const [scopeFilter, setScopeFilter] = useState<ScopeFilter>('all');
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [showLoadHeatmap, setShowLoadHeatmap] = useState(false);
 
-  // Popover Filtre
+  // Popover Filtre & Export PDF/SVG
   const [filtersOpen, setFiltersOpen] = useState(false);
   const filterPopoverRef = useRef<HTMLDivElement>(null);
+  const [exportOpen, setExportOpen] = useState(false);
+  const exportPopoverRef = useRef<HTMLDivElement>(null);
+  const [exportTheme, setExportTheme] = useState<GanttExportTheme>('light');
+  const [exportRange, setExportRange] = useState<GanttExportRange>('auto');
+  const [exportIncludeTasks, setExportIncludeTasks] = useState<boolean>(true);
+
   const [filterDept, setFilterDept] = useState<string>('');
   const [filterProject, setFilterProject] = useState<string>('');
   const [filterAssignee, setFilterAssignee] = useState<string>('');
   const [onlyMine, setOnlyMine] = useState<boolean>(false);
 
-  // Timeline & Calendar state
+  // Infinite Timeline Window State
   const [todayIso, setTodayIso] = useState<string | null>(null);
-  const [periodOffset, setPeriodOffset] = useState<number>(0);
+  const [timelineRange, setTimelineRange] = useState<{ past: number; future: number }>({
+    past: ZOOM_CONFIG.year.initPast,
+    future: ZOOM_CONFIG.year.initFuture,
+  });
+  const timelineScrollRef = useRef<HTMLDivElement>(null);
+  const pendingTimelineScrollDeltaRef = useRef<number>(0);
+  const timelineExtendLockRef = useRef<number>(0);
+  const shouldScrollToTodayRef = useRef<boolean>(true);
+
+  // Infinite Vertical Calendar State (offset în luni față de luna curentă)
+  const [calRange, setCalRange] = useState<{ startOffset: number; endOffset: number }>({
+    startOffset: -2,
+    endOffset: 11,
+  });
+  const calendarScrollRef = useRef<HTMLDivElement>(null);
+  const pendingCalPrependHeightRef = useRef<number | null>(null);
+  const calExtendLockRef = useRef<number>(0);
+  const calInitialScrollDoneRef = useRef<boolean>(false);
+
   const [expandedProjectIds, setExpandedProjectIds] = useState<Record<string, boolean>>({});
   const [expandedTaskIds, setExpandedTaskIds] = useState<Record<string, boolean>>({});
   const [standaloneExpanded, setStandaloneExpanded] = useState<boolean>(true);
@@ -191,6 +262,12 @@ export function WorkspaceView({
       ) {
         setFiltersOpen(false);
       }
+      if (
+        exportPopoverRef.current &&
+        !exportPopoverRef.current.contains(e.target as Node)
+      ) {
+        setExportOpen(false);
+      }
     }
     document.addEventListener('mousedown', onOutsideClick);
     return () => document.removeEventListener('mousedown', onOutsideClick);
@@ -246,35 +323,37 @@ export function WorkspaceView({
     onlyMine ? 'mine' : '',
   ].filter(Boolean).length;
 
+  const colWidth = ZOOM_CONFIG[zoomScale].colWidth;
+
+  // =========================================================================
+  // INFINITE ROLLING TIMELINE COLUMNS (FĂRĂ LIMITĂ DE AN FIX)
+  // =========================================================================
   const timelineCols = useMemo<TimelineColumn[]>(() => {
     if (!todayIso) return [];
+    const total = timelineRange.past + timelineRange.future + 1;
 
-    if (zoomScale === 'day') {
-      const anchor = addDays(todayIso, -2 + periodOffset * 7);
-      return Array.from({ length: 14 }, (_, i) => {
-        const d = addDays(anchor, i);
-        return {
-          key: d,
-          label: `${d.slice(8, 10)} ${MONTHS_SHORT[Number(d.slice(5, 7)) - 1]}`,
-          subLabel: d === todayIso ? 'Azi' : undefined,
-          startIso: d,
-          endIso: d,
-          isCurrent: d === todayIso,
-          isWeekend: isWeekendIso(d),
-        };
-      });
-    }
-
-    if (zoomScale === 'week') {
-      const anchor = addDays(todayIso, -4 + periodOffset * 14);
-      return Array.from({ length: 28 }, (_, i) => {
-        const d = addDays(anchor, i);
+    if (zoomScale === 'day' || zoomScale === 'week') {
+      const startAnchor = addDays(todayIso, -timelineRange.past);
+      return Array.from({ length: total }, (_, i) => {
+        const d = addDays(startAnchor, i);
         const dayNum = d.slice(8, 10);
+        const monthIdx = Number(d.slice(5, 7)) - 1;
+        const yearStr = d.slice(0, 4);
+        const isJanFirst = dayNum === '01' && monthIdx === 0;
         return {
           key: d,
-          label: dayNum,
+          label:
+            zoomScale === 'day'
+              ? `${dayNum} ${MONTHS_SHORT[monthIdx]}`
+              : dayNum,
           subLabel:
-            dayNum === '01' || i === 0 ? MONTHS_SHORT[Number(d.slice(5, 7)) - 1] : undefined,
+            d === todayIso
+              ? 'Azi'
+              : dayNum === '01' || i === 0
+                ? `${MONTHS_SHORT[monthIdx]} ${yearStr.slice(2)}`
+                : undefined,
+          yearTag: isJanFirst ? yearStr : undefined,
+          isYearStart: isJanFirst && i > 0,
           startIso: d,
           endIso: d,
           isCurrent: d === todayIso,
@@ -284,39 +363,244 @@ export function WorkspaceView({
     }
 
     if (zoomScale === 'month') {
-      const anchor = addDays(todayIso, -14 + periodOffset * 28);
-      return Array.from({ length: 16 }, (_, i) => {
-        const wStart = addDays(anchor, i * 7);
+      // Luni-pe-săptămâni continuu
+      const startAnchor = addDays(todayIso, -timelineRange.past * 7);
+      return Array.from({ length: total }, (_, i) => {
+        const wStart = addDays(startAnchor, i * 7);
         const wEnd = addDays(wStart, 6);
-        const isCurrent = todayIso >= wStart && todayIso <= wEnd;
+        const prevStart = i > 0 ? addDays(startAnchor, (i - 1) * 7) : wStart;
+        const isNewYear = i > 0 && wStart.slice(0, 4) !== prevStart.slice(0, 4);
+        const monthIdx = Number(wStart.slice(5, 7)) - 1;
         return {
           key: `w-${wStart}`,
-          label: `${wStart.slice(8, 10)} ${MONTHS_SHORT[Number(wStart.slice(5, 7)) - 1]}`,
-          subLabel: `S${i + 1}`,
+          label: `${wStart.slice(8, 10)} ${MONTHS_SHORT[monthIdx]}`,
+          subLabel: wStart.slice(0, 4),
+          yearTag: isNewYear ? wStart.slice(0, 4) : undefined,
+          isYearStart: isNewYear,
           startIso: wStart,
           endIso: wEnd,
-          isCurrent,
+          isCurrent: todayIso >= wStart && todayIso <= wEnd,
           isWeekend: false,
         };
       });
     }
 
-    const baseYear = Number(todayIso.slice(0, 4)) + periodOffset;
-    return Array.from({ length: 12 }, (_, mIdx) => {
-      const mStart = new Date(Date.UTC(baseYear, mIdx, 1)).toISOString().slice(0, 10);
-      const mEnd = new Date(Date.UTC(baseYear, mIdx + 1, 0)).toISOString().slice(0, 10);
+    // zoomScale === 'year' -> Luni continue peste ani (ex: Aug 2026 -> Dec 2028 -> ...)
+    const [baseY, baseM] = todayIso.split('-').map(Number);
+    return Array.from({ length: total }, (_, i) => {
+      const offsetMonths = i - timelineRange.past;
+      const dt = new Date(Date.UTC(baseY, baseM - 1 + offsetMonths, 1));
+      const y = dt.getUTCFullYear();
+      const mIdx = dt.getUTCMonth();
+      const mStart = dt.toISOString().slice(0, 10);
+      const mEnd = new Date(Date.UTC(y, mIdx + 1, 0)).toISOString().slice(0, 10);
+      const isJan = mIdx === 0;
+
       return {
-        key: `m-${baseYear}-${mIdx}`,
+        key: `m-${y}-${mIdx}`,
         label: MONTHS_SHORT[mIdx],
-        subLabel: String(baseYear),
+        subLabel: String(y),
+        yearTag: isJan ? String(y) : undefined,
+        isYearStart: isJan && i > 0,
         startIso: mStart,
         endIso: mEnd,
         isCurrent: todayIso >= mStart && todayIso <= mEnd,
         isWeekend: false,
       };
     });
-  }, [todayIso, zoomScale, periodOffset]);
+  }, [todayIso, zoomScale, timelineRange]);
 
+  const trackWidthPx = timelineCols.length * colWidth;
+
+  // Convertor exact Dată -> Pixeli pe track (aliniat la zi, săptămână și lună reală)
+  function dateToPx(isoDate: string, edge: 'start' | 'end' = 'start'): number {
+    if (timelineCols.length === 0) return 0;
+    const winStart = timelineCols[0].startIso;
+    const winEnd = timelineCols[timelineCols.length - 1].endIso;
+    if (isoDate < winStart) return 0;
+    if (isoDate > winEnd) return trackWidthPx;
+
+    for (let i = 0; i < timelineCols.length; i++) {
+      const col = timelineCols[i];
+      if (isoDate >= col.startIso && isoDate <= col.endIso) {
+        const colDays = Math.max(1, diffDays(col.startIso, col.endIso) + 1);
+        const dayOffset = diffDays(col.startIso, isoDate) + (edge === 'end' ? 1 : 0);
+        return i * colWidth + (dayOffset / colDays) * colWidth;
+      }
+    }
+    return 0;
+  }
+
+  function computeSpanPx(startIso: string | null, endIso: string | null) {
+    if (timelineCols.length === 0 || !todayIso) return null;
+    const winStart = timelineCols[0].startIso;
+    const winEnd = timelineCols[timelineCols.length - 1].endIso;
+
+    const effStart = startIso || endIso || todayIso;
+    const effEnd = endIso || effStart;
+    if (effEnd < winStart || effStart > winEnd) return null;
+
+    const leftPx = dateToPx(effStart, 'start');
+    const rightPx = dateToPx(effEnd, 'end');
+    const widthPx = Math.max(18, rightPx - leftPx);
+
+    return { leftPx, widthPx, rightPx: leftPx + widthPx };
+  }
+
+  const todayLinePx = useMemo(() => {
+    if (!todayIso || timelineCols.length === 0) return null;
+    const winStart = timelineCols[0].startIso;
+    const winEnd = timelineCols[timelineCols.length - 1].endIso;
+    if (todayIso < winStart || todayIso > winEnd) return null;
+    return (dateToPx(todayIso, 'start') + dateToPx(todayIso, 'end')) / 2;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [todayIso, timelineCols, colWidth]);
+
+  // Păstrează poziția scroll-ului stabilă când se adaugă coloane noi în stânga
+  useLayoutEffect(() => {
+    if (pendingTimelineScrollDeltaRef.current !== 0 && timelineScrollRef.current) {
+      timelineScrollRef.current.scrollLeft += pendingTimelineScrollDeltaRef.current;
+      pendingTimelineScrollDeltaRef.current = 0;
+    }
+  }, [timelineCols.length]);
+
+  // Poziționează linia „Azi” în prima treime stângă la încărcare sau la schimbare de Zoom
+  useEffect(() => {
+    if (
+      viewMode === 'gantt' &&
+      shouldScrollToTodayRef.current &&
+      todayLinePx !== null &&
+      timelineScrollRef.current
+    ) {
+      timelineScrollRef.current.scrollLeft = Math.max(0, todayLinePx - 140);
+      shouldScrollToTodayRef.current = false;
+    }
+  }, [viewMode, todayLinePx, zoomScale]);
+
+  function handleTimelineScroll(e: React.UIEvent<HTMLDivElement>) {
+    const el = e.currentTarget;
+    const now = Date.now();
+    if (now - timelineExtendLockRef.current < 160) return;
+
+    const step = ZOOM_CONFIG[zoomScale].stepUnits;
+
+    // Aproape de marginea dreaptă -> extindem viitorul (2027, 2028, 2029...)
+    if (el.scrollWidth - (el.scrollLeft + el.clientWidth) < 320) {
+      timelineExtendLockRef.current = now;
+      setTimelineRange((prev) => ({ ...prev, future: prev.future + step }));
+      return;
+    }
+
+    // Aproape de marginea stângă -> extindem trecutul fără să sară ecranul
+    if (el.scrollLeft < 240) {
+      timelineExtendLockRef.current = now;
+      pendingTimelineScrollDeltaRef.current += step * colWidth;
+      setTimelineRange((prev) => ({ ...prev, past: prev.past + step }));
+    }
+  }
+
+  function handleZoomChange(nextZoom: ZoomScale) {
+    setZoomScale(nextZoom);
+    setTimelineRange({
+      past: ZOOM_CONFIG[nextZoom].initPast,
+      future: ZOOM_CONFIG[nextZoom].initFuture,
+    });
+    shouldScrollToTodayRef.current = true;
+  }
+
+  function scrollTimelineToToday() {
+    if (todayLinePx === null || !timelineScrollRef.current) return;
+    timelineScrollRef.current.scrollTo({
+      left: Math.max(0, todayLinePx - 140),
+      behavior: 'smooth',
+    });
+  }
+
+  function scrollTimelineBy(deltaPx: number) {
+    if (!timelineScrollRef.current) return;
+    timelineScrollRef.current.scrollBy({ left: deltaPx, behavior: 'smooth' });
+  }
+
+  // =========================================================================
+  // INFINITE VERTICAL SCROLL CALENDAR (FĂRĂ LIMITĂ PE O SINGURĂ LUNĂ)
+  // =========================================================================
+  const infiniteCalendarMonths = useMemo(() => {
+    if (!todayIso) return [];
+    const [baseY, baseM] = todayIso.split('-').map(Number);
+    const list: {
+      offset: number;
+      key: string;
+      year: number;
+      month: number;
+      cells: (string | null)[];
+    }[] = [];
+
+    for (let off = calRange.startOffset; off <= calRange.endOffset; off++) {
+      const dt = new Date(Date.UTC(baseY, baseM - 1 + off, 1));
+      const y = dt.getUTCFullYear();
+      const m = dt.getUTCMonth();
+      const startWeekday = (dt.getUTCDay() + 6) % 7;
+      const daysCount = new Date(Date.UTC(y, m + 1, 0)).getUTCDate();
+      const cells: (string | null)[] = [];
+      for (let i = 0; i < startWeekday; i++) cells.push(null);
+      for (let d = 1; d <= daysCount; d++) {
+        cells.push(new Date(Date.UTC(y, m, d)).toISOString().slice(0, 10));
+      }
+      list.push({ offset: off, key: `${y}-${m}`, year: y, month: m, cells });
+    }
+    return list;
+  }, [todayIso, calRange]);
+
+  useLayoutEffect(() => {
+    if (pendingCalPrependHeightRef.current !== null && calendarScrollRef.current) {
+      const addedHeight =
+        calendarScrollRef.current.scrollHeight - pendingCalPrependHeightRef.current;
+      calendarScrollRef.current.scrollTop += addedHeight;
+      pendingCalPrependHeightRef.current = null;
+    }
+  }, [calRange.startOffset]);
+
+  useEffect(() => {
+    if (viewMode === 'calendar' && !calInitialScrollDoneRef.current && calendarScrollRef.current) {
+      const curEl = calendarScrollRef.current.querySelector('[data-month-offset="0"]');
+      if (curEl) {
+        curEl.scrollIntoView({ block: 'start' });
+        calInitialScrollDoneRef.current = true;
+      }
+    }
+    if (viewMode !== 'calendar') {
+      calInitialScrollDoneRef.current = false;
+    }
+  }, [viewMode, infiniteCalendarMonths.length]);
+
+  function handleCalendarScroll(e: React.UIEvent<HTMLDivElement>) {
+    const el = e.currentTarget;
+    const now = Date.now();
+    if (now - calExtendLockRef.current < 180) return;
+
+    if (el.scrollHeight - (el.scrollTop + el.clientHeight) < 420) {
+      calExtendLockRef.current = now;
+      setCalRange((prev) => ({ ...prev, endOffset: prev.endOffset + 6 }));
+      return;
+    }
+
+    if (el.scrollTop < 180) {
+      calExtendLockRef.current = now;
+      pendingCalPrependHeightRef.current = el.scrollHeight;
+      setCalRange((prev) => ({ ...prev, startOffset: prev.startOffset - 4 }));
+    }
+  }
+
+  function scrollCalendarToToday() {
+    const el = calendarScrollRef.current?.querySelector('[data-month-offset="0"]');
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  }
+
+  // =========================================================================
+  // FILTRARE PROIECTE & TASK-URI
+  // =========================================================================
   const visibleProjects = useMemo(() => {
     return projects.filter((p) => {
       if (scopeFilter === 'core_team' && !p.is_core_team) return false;
@@ -353,14 +637,21 @@ export function WorkspaceView({
         if (t.project_id) {
           if (!visibleProjectIdSet.has(t.project_id)) return false;
         } else {
-          // Task-uri ad-hoc (fără proiect): cele marcate ale tale intră la Core Team, restul la Alumni
           if (scopeFilter === 'core_team' && !t.is_my_task) return false;
           if (scopeFilter === 'alumni' && t.is_my_task) return false;
         }
       }
       return true;
     });
-  }, [tasks, scopeFilter, visibleProjectIdSet, effectiveDept, effectiveProject, filterAssignee, onlyMine]);
+  }, [
+    tasks,
+    scopeFilter,
+    visibleProjectIdSet,
+    effectiveDept,
+    effectiveProject,
+    filterAssignee,
+    onlyMine,
+  ]);
 
   const standaloneTasks = useMemo(
     () => visibleTasks.filter((t) => !t.project_id && !t.parent_task_id),
@@ -412,38 +703,28 @@ export function WorkspaceView({
     setExpandedProjectIds((prev) => ({ ...prev, [project.id]: true }));
   }
 
-  function computeSpanPct(startIso: string | null, endIso: string | null) {
-    if (timelineCols.length === 0 || !todayIso) return null;
-    const winStart = timelineCols[0].startIso;
-    const winEnd = timelineCols[timelineCols.length - 1].endIso;
-    const totalWinDays = Math.max(1, diffDays(winStart, winEnd) + 1);
+  function handleExportGantt(format: 'pdf' | 'svg') {
+    if (!todayIso) return;
+    const titlePrefix = selectedDepartment
+      ? `Timeline ${DEPARTMENTS[selectedDepartment].label}`
+      : onlyCoreTeamFromNav
+        ? 'Timeline Core Team'
+        : 'Master Timeline · Proiecte CODE Kids Alumni';
 
-    const effStart = startIso || endIso || todayIso;
-    const effEnd = endIso || effStart;
-
-    if (effEnd < winStart || effStart > winEnd) return null;
-
-    const clampedStart = effStart < winStart ? winStart : effStart;
-    const clampedEnd = effEnd > winEnd ? winEnd : effEnd;
-
-    const offsetDays = Math.max(0, diffDays(winStart, clampedStart));
-    const durationDays = Math.max(1, diffDays(clampedStart, clampedEnd) + 1);
-
-    const leftPct = (offsetDays / totalWinDays) * 100;
-    const widthPct = Math.min(100 - leftPct, Math.max(2.4, (durationDays / totalWinDays) * 100));
-
-    return { leftPct, widthPct };
+    exportGanttDocument({
+      title: titlePrefix,
+      projects: visibleProjects,
+      tasks: visibleTasks,
+      standaloneTasks,
+      personMap,
+      todayIso,
+      theme: exportTheme,
+      range: exportRange,
+      includeTasks: exportIncludeTasks,
+      format,
+    });
+    setExportOpen(false);
   }
-
-  const todayLinePct = useMemo(() => {
-    if (!todayIso || timelineCols.length === 0) return null;
-    const winStart = timelineCols[0].startIso;
-    const winEnd = timelineCols[timelineCols.length - 1].endIso;
-    if (todayIso < winStart || todayIso > winEnd) return null;
-    const totalWinDays = Math.max(1, diffDays(winStart, winEnd) + 1);
-    const offset = diffDays(winStart, todayIso) + 0.5;
-    return (offset / totalWinDays) * 100;
-  }, [todayIso, timelineCols]);
 
   function copyDepartmentSummary(deptKey: DepartmentKey) {
     const meta = DEPARTMENTS[deptKey];
@@ -577,7 +858,7 @@ export function WorkspaceView({
           department: proj.department,
           assignee_id: inlineAssigneeId,
           start_date: inlineStart || todayIso,
-          deadline: inlineEnd || inlineStart || proj.deadline || todayIso,
+          deadline: inlineEnd || inlineStart || todayIso,
           estimated_hours: 2,
           priority: 'medium',
         }),
@@ -705,22 +986,6 @@ export function WorkspaceView({
     await onRefresh();
   }
 
-  const monthCalendarDays = useMemo(() => {
-    if (!todayIso) return { year: 2026, month: 10, cells: [] as (string | null)[] };
-    const [baseY, baseM] = todayIso.split('-').map(Number);
-    const dt = new Date(Date.UTC(baseY, baseM - 1 + periodOffset, 1));
-    const y = dt.getUTCFullYear();
-    const m = dt.getUTCMonth();
-    const startWeekday = (dt.getUTCDay() + 6) % 7;
-    const daysCount = new Date(Date.UTC(y, m + 1, 0)).getUTCDate();
-    const cells: (string | null)[] = [];
-    for (let i = 0; i < startWeekday; i++) cells.push(null);
-    for (let d = 1; d <= daysCount; d++) {
-      cells.push(new Date(Date.UTC(y, m, d)).toISOString().slice(0, 10));
-    }
-    return { year: y, month: m, cells };
-  }, [todayIso, periodOffset]);
-
   const activeDeptMeta = selectedDepartment ? DEPARTMENTS[selectedDepartment] : null;
   const activeDeptCoord = selectedDepartment
     ? people.find(
@@ -735,23 +1000,66 @@ export function WorkspaceView({
     : null;
 
   /* =========================================================================
-     HELPER RANDARE TASK + SUBTASK-URI PE TIMELINE (COMUN PROIECTE & AD-HOC)
+     HELPER: GRID VERTICAL + LINIE AZI + SEPARATOR AN
      ========================================================================= */
-  function renderTaskAndSubtasksRows(t: TaskItem, showDeptDot = false) {
+  function renderTrackGrid(rowKey: string) {
+    return (
+      <>
+        <div
+          className="pointer-events-none absolute inset-0 flex"
+          style={{ width: `${trackWidthPx}px` }}
+        >
+          {timelineCols.map((col) => (
+            <div
+              key={`bg-${rowKey}-${col.key}`}
+              style={{ width: `${colWidth}px` }}
+              className={`shrink-0 border-r ${
+                col.isYearStart
+                  ? 'border-l-2 border-l-indigo-400/40 border-r-white/[0.025]'
+                  : 'border-r-white/[0.025]'
+              } ${col.isWeekend ? 'bg-white/[0.015]' : ''}`}
+            />
+          ))}
+        </div>
+
+        {todayLinePx !== null && (
+          <div
+            style={{ left: `${todayLinePx}px` }}
+            className="pointer-events-none absolute inset-y-0 z-10 w-px bg-emerald-400/60"
+          />
+        )}
+      </>
+    );
+  }
+
+  /* =========================================================================
+     HELPER RANDARE TASK + SUBTASK-URI PE TIMELINE (STICKY LEFT + PX TRACK)
+     ========================================================================= */
+  function renderTaskAndSubtasksRows(
+    t: TaskItem,
+    showDeptDot = false,
+    projectStartIso?: string | null
+  ) {
     const subtasks = tasks.filter((st) => st.parent_task_id === t.id);
     const isTaskExpanded = Boolean(expandedTaskIds[t.id]);
-    const tSpan = computeSpanPct(t.start_date, t.deadline);
+    const tSpan = computeSpanPx(t.start_date, t.deadline);
     const assignee = t.assignee_id ? personMap.get(t.assignee_id)?.full_name : null;
     const prio = PRIORITY_META[t.priority || 'medium'];
     const deptMeta = DEPARTMENTS[t.department] || DEPARTMENTS.Board;
     const isBlocked = Boolean(
       t.blocked_by_id && taskMap.get(t.blocked_by_id)?.status !== 'done'
     );
+    const isPrepTask = Boolean(
+      projectStartIso && (t.start_date || t.deadline) && (t.start_date || t.deadline)! < projectStartIso
+    );
 
     return (
       <div key={t.id}>
-        <div className="group grid grid-cols-[310px_1fr] items-center border-t border-white/[0.03] text-xs transition hover:bg-white/[0.02]">
-          <div className="flex items-center justify-between gap-2 border-r border-white/[0.06] py-2 pl-8 pr-4">
+        <div className="group flex items-center border-t border-white/[0.03] text-xs transition hover:bg-white/[0.02]">
+          <div
+            style={{ width: `${LEFT_COL_WIDTH}px` }}
+            className="sticky left-0 z-20 flex shrink-0 items-center justify-between gap-2 border-r border-white/[0.06] bg-[#101115] py-2 pl-8 pr-4 group-hover:bg-[#14161c]"
+          >
             <div className="flex min-w-0 flex-1 items-center gap-2">
               {subtasks.length > 0 ? (
                 <button
@@ -800,6 +1108,14 @@ export function WorkspaceView({
             </div>
 
             <div className="flex shrink-0 items-center gap-1.5 text-[10px] text-zinc-500">
+              {isPrepTask && (
+                <span
+                  title="Prep task — programat înainte de startul oficial al proiectului"
+                  className="rounded border border-sky-400/25 bg-sky-500/10 px-1 py-0.2 text-[9px] text-sky-300"
+                >
+                  Prep
+                </span>
+              )}
               {t.needs_pm_sync && (
                 <span
                   title="De discutat cu Vlad (PM)"
@@ -825,39 +1141,17 @@ export function WorkspaceView({
 
           <div
             onClick={() => onOpenTaskModal(t)}
-            className="relative h-8 cursor-pointer"
+            style={{ width: `${trackWidthPx}px` }}
+            className="relative h-8 shrink-0 cursor-pointer"
           >
-            {/* Weekend Column Backgrounds */}
-            <div
-              className="pointer-events-none absolute inset-0 grid"
-              style={{
-                gridTemplateColumns: `repeat(${Math.max(1, timelineCols.length)}, minmax(0, 1fr))`,
-              }}
-            >
-              {timelineCols.map((col) => (
-                <div
-                  key={`bg-t-${t.id}-${col.key}`}
-                  className={`border-r border-white/[0.02] ${
-                    col.isWeekend ? 'bg-white/[0.015]' : ''
-                  }`}
-                />
-              ))}
-            </div>
-
-            {/* Today Vertical Line */}
-            {todayLinePct !== null && (
-              <div
-                style={{ left: `${todayLinePct}%` }}
-                className="pointer-events-none absolute inset-y-0 z-10 w-px bg-emerald-400/50"
-              />
-            )}
+            {renderTrackGrid(`t-${t.id}`)}
 
             {tSpan && (
               <>
                 <div
                   style={{
-                    left: `${tSpan.leftPct}%`,
-                    width: `${tSpan.widthPct}%`,
+                    left: `${tSpan.leftPx}px`,
+                    width: `${tSpan.widthPx}px`,
                   }}
                   className={`absolute top-2 h-4 rounded-md px-2 text-[10px] leading-4 transition ${
                     t.type === 'milestone'
@@ -866,18 +1160,20 @@ export function WorkspaceView({
                         : 'bg-amber-500/25 text-amber-200'
                       : t.status === 'done'
                         ? 'bg-white/[0.04] text-zinc-500'
-                        : 'bg-white/[0.1] text-zinc-200 group-hover:bg-white/[0.16]'
+                        : isPrepTask
+                          ? 'border border-dashed border-sky-400/50 bg-sky-500/15 text-sky-200 group-hover:bg-sky-500/25'
+                          : 'bg-white/[0.1] text-zinc-200 group-hover:bg-white/[0.16]'
                   }`}
                 >
-                  {tSpan.widthPct >= 16 && (
+                  {tSpan.widthPx >= 110 && (
                     <span className="block truncate">{t.title}</span>
                   )}
                 </div>
 
-                {tSpan.widthPct < 16 && (
+                {tSpan.widthPx < 110 && (
                   <span
                     style={{
-                      left: `calc(${Math.min(82, tSpan.leftPct + tSpan.widthPct)}% + 8px)`,
+                      left: `${tSpan.rightPx + 8}px`,
                     }}
                     className="pointer-events-none absolute top-2 whitespace-nowrap text-[11px] text-zinc-400"
                   >
@@ -893,36 +1189,35 @@ export function WorkspaceView({
         {/* SUBTASK-URI */}
         {isTaskExpanded &&
           subtasks.map((sub) => {
-            const subSpan = computeSpanPct(sub.start_date, sub.deadline);
+            const subSpan = computeSpanPx(sub.start_date, sub.deadline);
             return (
               <div
                 key={sub.id}
                 onClick={() => onOpenTaskModal(sub)}
-                className="grid cursor-pointer grid-cols-[310px_1fr] items-center border-t border-white/[0.02] text-[11px] hover:bg-white/[0.02]"
+                className="flex cursor-pointer items-center border-t border-white/[0.02] text-[11px] hover:bg-white/[0.02]"
               >
-                <div className="truncate border-r border-white/[0.06] py-1.5 pl-14 pr-4 text-zinc-500">
+                <div
+                  style={{ width: `${LEFT_COL_WIDTH}px` }}
+                  className="sticky left-0 z-20 shrink-0 truncate border-r border-white/[0.06] bg-[#101115] py-1.5 pl-14 pr-4 text-zinc-500"
+                >
                   ↳ {sub.title}
                 </div>
-                <div className="relative h-7">
-                  {todayLinePct !== null && (
-                    <div
-                      style={{ left: `${todayLinePct}%` }}
-                      className="pointer-events-none absolute inset-y-0 z-10 w-px bg-emerald-400/50"
-                    />
-                  )}
+                <div
+                  style={{ width: `${trackWidthPx}px` }}
+                  className="relative h-7 shrink-0"
+                >
+                  {renderTrackGrid(`sub-${sub.id}`)}
                   {subSpan && (
                     <>
                       <div
                         style={{
-                          left: `${subSpan.leftPct}%`,
-                          width: `${subSpan.widthPct}%`,
+                          left: `${subSpan.leftPx}px`,
+                          width: `${subSpan.widthPx}px`,
                         }}
                         className="absolute top-2 h-3 rounded bg-white/[0.06]"
                       />
                       <span
-                        style={{
-                          left: `calc(${Math.min(82, subSpan.leftPct + subSpan.widthPct)}% + 8px)`,
-                        }}
+                        style={{ left: `${subSpan.rightPx + 8}px` }}
                         className="pointer-events-none absolute top-1.5 whitespace-nowrap text-[10px] text-zinc-500"
                       >
                         {sub.title}
@@ -938,7 +1233,7 @@ export function WorkspaceView({
   }
 
   /* =========================================================================
-     HELPER RANDARE RÂND PROIECT + TASK-URILE LUI PE TIMELINE
+     HELPER RANDARE RÂND PROIECT + PREP SHADOW + OVERRUN SHADOW + TASK-URI
      ========================================================================= */
   function renderProjectTimelineRows(proj: Project) {
     const meta = DEPARTMENTS[proj.department] || DEPARTMENTS.Board;
@@ -946,8 +1241,65 @@ export function WorkspaceView({
     const rootTasks = visibleTasks.filter(
       (t) => t.project_id === proj.id && !t.parent_task_id
     );
+    const allProjTasks = tasks.filter((t) => t.project_id === proj.id);
     const milestones = rootTasks.filter((t) => t.type === 'milestone');
-    const projSpan = computeSpanPct(proj.start_date, proj.deadline);
+
+    // Calculăm Prep Runway (cel mai devreme task înainte de start_date) & Overrun (task după deadline)
+    let earliestTaskStart: string | null = null;
+    let latestTaskEnd: string | null = null;
+    let prepTaskCount = 0;
+
+    for (const t of allProjTasks) {
+      const ts = t.start_date || t.deadline;
+      const te = t.deadline || ts;
+      if (ts && (!earliestTaskStart || ts < earliestTaskStart)) earliestTaskStart = ts;
+      if (te && (!latestTaskEnd || te > latestTaskEnd)) latestTaskEnd = te;
+      if (proj.start_date && ts && ts < proj.start_date) prepTaskCount++;
+    }
+
+    const effProjStart = proj.start_date || proj.deadline || earliestTaskStart;
+    const effProjEnd = proj.deadline || proj.start_date || latestTaskEnd;
+
+    const projSpan = computeSpanPx(effProjStart, effProjEnd);
+
+    // Shadow bar de pregătire (de la cel mai devreme prep task până la startul oficial al proiectului)
+    let prepShadow: { leftPx: number; widthPx: number } | null = null;
+    if (
+      timelineCols.length > 0 &&
+      proj.start_date &&
+      earliestTaskStart &&
+      earliestTaskStart < proj.start_date
+    ) {
+      const winStart = timelineCols[0].startIso;
+      const winEnd = timelineCols[timelineCols.length - 1].endIso;
+      if (proj.start_date >= winStart && earliestTaskStart <= winEnd) {
+        const pLeft = dateToPx(earliestTaskStart, 'start');
+        const pRight = dateToPx(proj.start_date, 'start');
+        if (pRight > pLeft) {
+          prepShadow = { leftPx: pLeft, widthPx: Math.max(10, pRight - pLeft) };
+        }
+      }
+    }
+
+    // Shadow bar de depășire (dacă vreun task trece de deadline-ul proiectului)
+    let overrunShadow: { leftPx: number; widthPx: number } | null = null;
+    if (
+      timelineCols.length > 0 &&
+      proj.deadline &&
+      latestTaskEnd &&
+      latestTaskEnd > proj.deadline
+    ) {
+      const winStart = timelineCols[0].startIso;
+      const winEnd = timelineCols[timelineCols.length - 1].endIso;
+      if (latestTaskEnd >= winStart && proj.deadline <= winEnd) {
+        const oLeft = dateToPx(proj.deadline, 'end');
+        const oRight = dateToPx(latestTaskEnd, 'end');
+        if (oRight > oLeft) {
+          overrunShadow = { leftPx: oLeft, widthPx: Math.max(8, oRight - oLeft) };
+        }
+      }
+    }
+
     const owner = proj.owner_id ? personMap.get(proj.owner_id) : null;
     const isProjectBlocked = Boolean(
       proj.blocked_by_project_id &&
@@ -961,8 +1313,15 @@ export function WorkspaceView({
           proj.is_core_team ? 'bg-amber-500/[0.015]' : ''
         }`}
       >
-        <div className="group grid grid-cols-[310px_1fr] items-center transition hover:bg-white/[0.025]">
-          <div className="flex items-center justify-between gap-2 border-r border-white/[0.06] px-4 py-3 text-xs">
+        <div className="group flex items-center transition hover:bg-white/[0.025]">
+          <div
+            style={{ width: `${LEFT_COL_WIDTH}px` }}
+            className={`sticky left-0 z-20 flex shrink-0 items-center justify-between gap-2 border-r border-white/[0.06] px-4 py-3 text-xs ${
+              proj.is_core_team
+                ? 'bg-[#141312] group-hover:bg-[#191714]'
+                : 'bg-[#101115] group-hover:bg-[#15171d]'
+            }`}
+          >
             <div className="flex min-w-0 flex-1 items-center gap-2">
               <button
                 type="button"
@@ -994,6 +1353,14 @@ export function WorkspaceView({
                   <span className="truncate font-medium text-zinc-100 group-hover:text-white">
                     {proj.title}
                   </span>
+                  {prepShadow && (
+                    <span
+                      title={`Include ${prepTaskCount} prep task-uri din ${earliestTaskStart} până la startul ${proj.start_date}`}
+                      className="shrink-0 rounded border border-sky-400/30 bg-sky-500/10 px-1 py-0.2 text-[9px] text-sky-300"
+                    >
+                      Prep
+                    </span>
+                  )}
                   {proj.needs_pm_sync && (
                     <span
                       title="De discutat cu Vlad (PM)"
@@ -1032,42 +1399,46 @@ export function WorkspaceView({
 
           <div
             onClick={() => openProjectDrawer(proj)}
-            className="relative h-12 cursor-pointer"
+            style={{ width: `${trackWidthPx}px` }}
+            className="relative h-12 shrink-0 cursor-pointer"
           >
-            <div
-              className="pointer-events-none absolute inset-0 grid"
-              style={{
-                gridTemplateColumns: `repeat(${Math.max(1, timelineCols.length)}, minmax(0, 1fr))`,
-              }}
-            >
-              {timelineCols.map((col) => (
-                <div
-                  key={`bg-${proj.id}-${col.key}`}
-                  className={`border-r border-white/[0.025] ${
-                    col.isWeekend ? 'bg-white/[0.015]' : ''
-                  }`}
-                />
-              ))}
-            </div>
+            {renderTrackGrid(`proj-${proj.id}`)}
 
-            {todayLinePct !== null && (
+            {/* PREP RUNWAY SHADOW BAR (Pregătiri înainte de startul oficial) */}
+            {prepShadow && (
               <div
-                style={{ left: `${todayLinePct}%` }}
-                className="pointer-events-none absolute inset-y-0 z-10 w-px bg-emerald-400/50"
-              />
+                style={{
+                  left: `${prepShadow.leftPx}px`,
+                  width: `${prepShadow.widthPx}px`,
+                  backgroundImage:
+                    'repeating-linear-gradient(-45deg, rgba(148,163,184,0.12) 0px, rgba(148,163,184,0.12) 4px, transparent 4px, transparent 8px)',
+                }}
+                title={`Prep Runway (${prepTaskCount} task-uri): ${earliestTaskStart} → ${proj.start_date}`}
+                className="absolute top-3 flex h-6 items-center overflow-hidden rounded-l-lg border border-r-0 border-dashed border-sky-400/45 px-2"
+              >
+                {prepShadow.widthPx >= 48 && (
+                  <span className="truncate font-mono text-[9px] font-semibold uppercase tracking-wider text-sky-300/80">
+                    Prep
+                  </span>
+                )}
+              </div>
             )}
 
+            {/* BARA PRINCIPALĂ SOLIDĂ A PROIECTULUI */}
             {projSpan && (
               <>
                 <div
                   style={{
-                    left: `${projSpan.leftPct}%`,
-                    width: `${projSpan.widthPct}%`,
+                    left: `${projSpan.leftPx}px`,
+                    width: `${projSpan.widthPx}px`,
                   }}
-                  className={`absolute top-2.5 h-7 overflow-hidden rounded-lg border backdrop-blur-sm transition-all group-hover:brightness-110 ${
+                  title={`${proj.title} (${effProjStart || '?'} → ${effProjEnd || '?'}) · ${proj.progress}%`}
+                  className={`absolute top-2.5 h-7 overflow-hidden border backdrop-blur-sm transition-all group-hover:brightness-110 ${
+                    prepShadow ? 'rounded-r-lg' : 'rounded-lg'
+                  } ${
                     proj.is_core_team
-                      ? 'border-amber-400/40 bg-amber-500/15 shadow-[0_0_20px_rgba(245,158,11,0.08)]'
-                      : 'border-white/[0.12] bg-white/[0.06]'
+                      ? 'border-amber-400/45 bg-amber-500/15 shadow-[0_0_20px_rgba(245,158,11,0.08)]'
+                      : 'border-white/[0.14] bg-white/[0.07]'
                   }`}
                 >
                   <div
@@ -1076,7 +1447,7 @@ export function WorkspaceView({
                     }`}
                     style={{ width: `${proj.progress}%` }}
                   />
-                  {projSpan.widthPct >= 20 && (
+                  {projSpan.widthPx >= 130 && (
                     <div className="absolute inset-0 flex items-center justify-between gap-2 px-2.5 text-[11px]">
                       <span className="truncate font-medium text-white">
                         {proj.is_core_team ? '✦ ' : ''}
@@ -1091,10 +1462,14 @@ export function WorkspaceView({
                   )}
                 </div>
 
-                {projSpan.widthPct < 20 && (
+                {projSpan.widthPx < 130 && (
                   <span
                     style={{
-                      left: `calc(${Math.min(82, projSpan.leftPct + projSpan.widthPct)}% + 8px)`,
+                      left: `${
+                        (overrunShadow
+                          ? overrunShadow.leftPx + overrunShadow.widthPx
+                          : projSpan.rightPx) + 8
+                      }px`,
                     }}
                     className="pointer-events-none absolute top-3.5 whitespace-nowrap text-[11px] font-medium text-zinc-200"
                   >
@@ -1105,13 +1480,28 @@ export function WorkspaceView({
               </>
             )}
 
+            {/* OVERRUN SHADOW (Task-uri care trec peste deadline-ul proiectului) */}
+            {overrunShadow && (
+              <div
+                style={{
+                  left: `${overrunShadow.leftPx}px`,
+                  width: `${overrunShadow.widthPx}px`,
+                  backgroundImage:
+                    'repeating-linear-gradient(45deg, rgba(244,63,94,0.2) 0px, rgba(244,63,94,0.2) 4px, transparent 4px, transparent 8px)',
+                }}
+                title={`Depășire deadline proiect: task-uri până pe ${latestTaskEnd}`}
+                className="absolute top-3 h-6 rounded-r-lg border border-l-0 border-dashed border-rose-400/55"
+              />
+            )}
+
+            {/* MILESTONES */}
             {milestones.map((ms) => {
-              const msSpan = computeSpanPct(ms.deadline, ms.deadline);
-              if (!msSpan) return null;
+              if (!ms.deadline) return null;
+              const mx = dateToPx(ms.deadline, 'start');
               return (
                 <div
                   key={ms.id}
-                  style={{ left: `${msSpan.leftPct}%` }}
+                  style={{ left: `${mx}px` }}
                   title={`Milestone: ${ms.title} (${ms.deadline})`}
                   className={`absolute top-1.5 z-20 h-3 w-3 -translate-x-1/2 rotate-45 rounded-[2px] border border-[#101115] shadow ${
                     ms.is_milestone_approved ? 'bg-emerald-400' : 'bg-amber-400'
@@ -1122,11 +1512,11 @@ export function WorkspaceView({
           </div>
         </div>
 
-        {/* FORMULAR INLINE + TASK */}
+        {/* FORMULAR INLINE + TASK (sticky pe lățimea viewport-ului) */}
         {inlineProjectId === proj.id && (
           <form
             onSubmit={(e) => handleCreateInlineTask(e, proj)}
-            className="grid gap-2 border-t border-white/[0.06] bg-[#14161C] px-8 py-2.5 text-xs sm:grid-cols-[105px_1fr_185px_185px_auto]"
+            className="sticky left-0 z-20 grid max-w-5xl gap-2 border-t border-white/[0.06] bg-[#14161C] px-8 py-2.5 text-xs sm:grid-cols-[105px_1fr_185px_185px_auto]"
           >
             <select
               value={inlineTaskType}
@@ -1144,7 +1534,7 @@ export function WorkspaceView({
               required
               value={inlineTaskTitle}
               onChange={(e) => setInlineTaskTitle(e.target.value)}
-              placeholder={`Task nou în ${proj.title}...`}
+              placeholder={`Task sau Prep Task în ${proj.title}...`}
               className="rounded-lg border border-white/[0.08] bg-[#0F1014] px-2.5 py-1 text-zinc-100 focus:outline-none"
             />
             <AlumniSearchPicker
@@ -1183,7 +1573,8 @@ export function WorkspaceView({
         )}
 
         {/* TASK-URI & SUBTASK-URI */}
-        {isExpanded && rootTasks.map((t) => renderTaskAndSubtasksRows(t, false))}
+        {isExpanded &&
+          rootTasks.map((t) => renderTaskAndSubtasksRows(t, false, proj.start_date))}
       </div>
     );
   }
@@ -1296,45 +1687,42 @@ export function WorkspaceView({
           )}
         </div>
 
-        {/* Right: Zoom, Navigation, Popover Filters & Primary Actions */}
+        {/* Right: Zoom, Navigation, Export PDF, Popover Filters & Actions */}
         <div className="flex flex-wrap items-center gap-2 text-xs">
           {viewMode === 'gantt' && (
             <>
               <select
                 value={zoomScale}
-                onChange={(e) => {
-                  setZoomScale(e.target.value as ZoomScale);
-                  setPeriodOffset(0);
-                }}
+                onChange={(e) => handleZoomChange(e.target.value as ZoomScale)}
                 className="rounded-lg border border-white/[0.07] bg-white/[0.03] px-2.5 py-1.5 text-zinc-200 focus:outline-none"
               >
                 <option value="day">Zi pe zi</option>
                 <option value="week">Săptămâni</option>
-                <option value="month">Luni</option>
-                <option value="year">An (12 luni)</option>
+                <option value="month">Luni (săpt.)</option>
+                <option value="year">Ani continuu</option>
               </select>
 
               <div className="flex items-center rounded-lg border border-white/[0.07] bg-white/[0.03]">
                 <button
                   type="button"
-                  onClick={() => setPeriodOffset((o) => o - 1)}
+                  onClick={() => scrollTimelineBy(-480)}
                   className="px-2 py-1.5 text-zinc-400 hover:text-white"
-                  title="Înapoi"
+                  title="Derulează spre trecut"
                 >
                   ‹
                 </button>
                 <button
                   type="button"
-                  onClick={() => setPeriodOffset(0)}
+                  onClick={scrollTimelineToToday}
                   className="border-x border-white/[0.06] px-2.5 py-1.5 text-[11px] text-zinc-300 hover:text-white"
                 >
                   Azi
                 </button>
                 <button
                   type="button"
-                  onClick={() => setPeriodOffset((o) => o + 1)}
+                  onClick={() => scrollTimelineBy(480)}
                   className="px-2 py-1.5 text-zinc-400 hover:text-white"
-                  title="Înainte"
+                  title="Derulează spre viitor"
                 >
                   ›
                 </button>
@@ -1351,6 +1739,96 @@ export function WorkspaceView({
               >
                 ⚡ Load
               </button>
+
+              {/* EXPORT GANTT PDF / SVG POPOVER */}
+              <div ref={exportPopoverRef} className="relative">
+                <button
+                  type="button"
+                  onClick={() => setExportOpen((o) => !o)}
+                  className="rounded-lg border border-white/[0.07] bg-white/[0.03] px-2.5 py-1.5 font-medium text-zinc-300 transition hover:border-emerald-400/40 hover:text-emerald-300"
+                >
+                  📄 Export PDF
+                </button>
+
+                {exportOpen && (
+                  <div className="absolute right-0 z-50 mt-2 w-72 space-y-3 rounded-2xl border border-white/[0.1] bg-[#171920] p-4 shadow-2xl">
+                    <div className="font-semibold text-zinc-100">Export Gantt Roadmap</div>
+
+                    <div>
+                      <label className="mb-1 block text-[11px] text-zinc-400">
+                        Interval exportat
+                      </label>
+                      <select
+                        value={exportRange}
+                        onChange={(e) => setExportRange(e.target.value as GanttExportRange)}
+                        className="w-full rounded-lg border border-white/[0.08] bg-[#0F1014] px-2.5 py-1.5 text-zinc-200"
+                      >
+                        <option value="auto">Auto (tot roadmap-ul + Prep)</option>
+                        <option value="6m">Următoarele 6 luni</option>
+                        <option value="12m">Următoarele 12 luni</option>
+                        <option value="18m">Următoarele 18 luni</option>
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="mb-1 block text-[11px] text-zinc-400">
+                        Temă document
+                      </label>
+                      <div className="grid grid-cols-2 gap-1 rounded-lg bg-[#0F1014] p-1 text-[11px]">
+                        <button
+                          type="button"
+                          onClick={() => setExportTheme('light')}
+                          className={`rounded py-1 font-medium ${
+                            exportTheme === 'light'
+                              ? 'bg-white text-zinc-900'
+                              : 'text-zinc-400'
+                          }`}
+                        >
+                          ☀️ Print Alb
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setExportTheme('dark')}
+                          className={`rounded py-1 font-medium ${
+                            exportTheme === 'dark'
+                              ? 'bg-white/[0.15] text-white'
+                              : 'text-zinc-400'
+                          }`}
+                        >
+                          🌙 Dark
+                        </button>
+                      </div>
+                    </div>
+
+                    <label className="flex cursor-pointer items-center gap-2 text-zinc-300">
+                      <input
+                        type="checkbox"
+                        checked={exportIncludeTasks}
+                        onChange={(e) => setExportIncludeTasks(e.target.checked)}
+                        className="accent-emerald-500"
+                      />
+                      <span>Include și task-urile detaliate</span>
+                    </label>
+
+                    <div className="grid grid-cols-2 gap-2 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => handleExportGantt('pdf')}
+                        className="rounded-lg bg-emerald-500 px-3 py-1.5 font-semibold text-zinc-950 hover:bg-emerald-400"
+                      >
+                        🖨️ Export PDF
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleExportGantt('svg')}
+                        className="rounded-lg border border-white/[0.1] bg-white/[0.04] px-3 py-1.5 font-medium text-zinc-200 hover:bg-white/[0.1]"
+                      >
+                        ⬇ Vector SVG
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
             </>
           )}
 
@@ -1534,7 +2012,7 @@ export function WorkspaceView({
             />
           </div>
           <div>
-            <label className="mb-1 block text-[11px] text-zinc-400">Interval</label>
+            <label className="mb-1 block text-[11px] text-zinc-400">Interval oficial</label>
             <CalendarRangePicker
               startDate={projStart}
               endDate={projDeadline}
@@ -1565,9 +2043,9 @@ export function WorkspaceView({
         </form>
       )}
 
-      {/* 1. MASTER TIMELINE CU SWIMLANES (CORE TEAM + ALUMNI + TASK-URI AD-HOC) */}
+      {/* 1. MASTER TIMELINE INFINIT (SCROLL ORIZONTAL CONTINUU + PREP SHADOWS) */}
       {viewMode === 'gantt' && (
-        <div className="flex-1 overflow-y-auto">
+        <div className="flex min-h-0 flex-1 flex-col">
           {inspectedLoad && showLoadHeatmap && (
             <div className="flex items-center justify-between border-b border-white/[0.06] bg-sky-500/10 px-5 py-2 text-xs">
               <span className="text-sky-200">
@@ -1585,23 +2063,36 @@ export function WorkspaceView({
             </div>
           )}
 
-          <div className="overflow-x-auto">
-            <div className="min-w-[980px]">
-              {/* Header Zile / Săptămâni */}
-              <div className="grid grid-cols-[310px_1fr] border-b border-white/[0.06] bg-[#13151A] text-[11px] text-zinc-500">
-                <div className="border-r border-white/[0.06] px-5 py-2.5 font-medium">
-                  Proiecte &amp; Livrabile
-                </div>
+          <div
+            ref={timelineScrollRef}
+            onScroll={handleTimelineScroll}
+            className="min-h-0 flex-1 overflow-auto"
+          >
+            <div style={{ width: `${LEFT_COL_WIDTH + trackWidthPx}px` }}>
+              {/* Sticky Header Zile / Săptămâni / Luni Continue */}
+              <div className="sticky top-0 z-30 flex border-b border-white/[0.06] bg-[#13151A] text-[11px] text-zinc-500">
                 <div
-                  className="grid"
-                  style={{
-                    gridTemplateColumns: `repeat(${Math.max(1, timelineCols.length)}, minmax(0, 1fr))`,
-                  }}
+                  style={{ width: `${LEFT_COL_WIDTH}px` }}
+                  className="sticky left-0 z-40 flex shrink-0 items-center justify-between border-r border-white/[0.06] bg-[#13151A] px-5 py-2.5 font-medium"
                 >
+                  <span>Proiecte &amp; Livrabile</span>
+                  <span
+                    title="Barele hașurate (Prep) arată task-urile programate înainte de startul oficial al proiectului"
+                    className="rounded border border-dashed border-sky-400/40 bg-sky-500/10 px-1.5 py-0.5 text-[9px] text-sky-300"
+                  >
+                    Prep Shadow
+                  </span>
+                </div>
+                <div className="flex shrink-0" style={{ width: `${trackWidthPx}px` }}>
                   {timelineCols.map((col) => (
                     <div
                       key={col.key}
-                      className={`relative border-r border-white/[0.03] py-2 text-center font-mono text-[10px] ${
+                      style={{ width: `${colWidth}px` }}
+                      className={`relative shrink-0 border-r py-2 text-center font-mono text-[10px] ${
+                        col.isYearStart
+                          ? 'border-l-2 border-l-indigo-400/60 border-r-white/[0.03] bg-indigo-500/[0.06]'
+                          : 'border-r-white/[0.03]'
+                      } ${
                         col.isCurrent
                           ? 'font-semibold text-emerald-400'
                           : col.isWeekend
@@ -1611,7 +2102,13 @@ export function WorkspaceView({
                     >
                       <div>{col.label}</div>
                       {col.subLabel && (
-                        <div className="text-[9px] text-zinc-600">{col.subLabel}</div>
+                        <div
+                          className={`text-[9px] ${
+                            col.isYearStart ? 'font-bold text-indigo-300' : 'text-zinc-600'
+                          }`}
+                        >
+                          {col.subLabel}
+                        </div>
                       )}
                       {col.isCurrent && (
                         <div className="mx-auto mt-0.5 h-1 w-1 rounded-full bg-emerald-400" />
@@ -1623,16 +2120,14 @@ export function WorkspaceView({
 
               {/* Load Heatmap */}
               {showLoadHeatmap && (
-                <div className="grid grid-cols-[310px_1fr] border-b border-white/[0.06] bg-[#121419] text-[10px]">
-                  <div className="border-r border-white/[0.06] px-5 py-1.5 text-zinc-400">
-                    Capacitate (task-uri / zi)
-                  </div>
+                <div className="flex border-b border-white/[0.06] bg-[#121419] text-[10px]">
                   <div
-                    className="grid"
-                    style={{
-                      gridTemplateColumns: `repeat(${Math.max(1, timelineCols.length)}, minmax(0, 1fr))`,
-                    }}
+                    style={{ width: `${LEFT_COL_WIDTH}px` }}
+                    className="sticky left-0 z-20 shrink-0 border-r border-white/[0.06] bg-[#121419] px-5 py-1.5 text-zinc-400"
                   >
+                    Capacitate (task-uri / interval)
+                  </div>
+                  <div className="flex shrink-0" style={{ width: `${trackWidthPx}px` }}>
                     {columnLoads.map(({ col, count, hours }) => {
                       const style =
                         count === 0
@@ -1647,8 +2142,9 @@ export function WorkspaceView({
                         <button
                           key={`load-${col.key}`}
                           type="button"
+                          style={{ width: `${colWidth}px` }}
                           onClick={() => setInspectedColKey(col.key)}
-                          className={`border-r border-white/[0.03] py-1 text-center font-mono transition hover:brightness-125 ${style}`}
+                          className={`shrink-0 border-r border-white/[0.03] py-1 text-center font-mono transition hover:brightness-125 ${style}`}
                         >
                           {count > 0 ? `${count}` : '·'}
                         </button>
@@ -1662,11 +2158,12 @@ export function WorkspaceView({
               {coreTeamProjects.length > 0 && (
                 <div>
                   {scopeFilter === 'all' && !selectedProjectFromNav && (
-                    <div className="flex items-center justify-between border-b border-amber-500/15 bg-amber-500/[0.05] px-5 py-1.5 text-[11px]">
-                      <span className="font-medium text-amber-300">
-                        ✦ Core Team · Proiecte coordonate direct ({coreTeamProjects.length})
-                      </span>
-                      <span className="text-amber-300/60">Nucleu &amp; Management</span>
+                    <div className="border-b border-amber-500/15 bg-amber-500/[0.05] text-[11px]">
+                      <div className="sticky left-0 z-20 flex w-fit items-center gap-3 px-5 py-1.5">
+                        <span className="font-medium text-amber-300">
+                          ✦ Core Team · Proiecte coordonate direct ({coreTeamProjects.length})
+                        </span>
+                      </div>
                     </div>
                   )}
                   {coreTeamProjects.map((proj) => renderProjectTimelineRows(proj))}
@@ -1679,11 +2176,12 @@ export function WorkspaceView({
                   {scopeFilter === 'all' &&
                     !selectedProjectFromNav &&
                     coreTeamProjects.length > 0 && (
-                      <div className="flex items-center justify-between border-y border-white/[0.06] bg-white/[0.02] px-5 py-1.5 text-[11px]">
-                        <span className="font-medium text-zinc-300">
-                          ◎ Proiecte Departamente Alumni ({alumniProjects.length})
-                        </span>
-                        <span className="text-zinc-500">Inițiative pe departamente</span>
+                      <div className="border-y border-white/[0.06] bg-white/[0.02] text-[11px]">
+                        <div className="sticky left-0 z-20 flex w-fit items-center gap-3 px-5 py-1.5">
+                          <span className="font-medium text-zinc-300">
+                            ◎ Proiecte Departamente Alumni ({alumniProjects.length})
+                          </span>
+                        </div>
                       </div>
                     )}
                   {alumniProjects.map((proj) => renderProjectTimelineRows(proj))}
@@ -1693,32 +2191,34 @@ export function WorkspaceView({
               {/* SWIMLANE 3: TASK-URI AD-HOC / FĂRĂ PROIECT */}
               {!selectedProjectFromNav && (
                 <div className="border-t border-white/[0.06]">
-                  <div className="flex items-center justify-between bg-white/[0.02] px-5 py-2 text-[11px]">
-                    <button
-                      type="button"
-                      onClick={() => setStandaloneExpanded((e) => !e)}
-                      className="flex items-center gap-2 font-medium text-zinc-300 hover:text-white"
-                    >
-                      <span className="text-zinc-500">{standaloneExpanded ? '▾' : '▸'}</span>
-                      <span>⚡ Task-uri Ad-hoc / Fără proiect ({standaloneTasks.length})</span>
-                    </button>
+                  <div className="bg-white/[0.02] text-[11px]">
+                    <div className="sticky left-0 z-20 flex w-[310px] items-center justify-between px-5 py-2">
+                      <button
+                        type="button"
+                        onClick={() => setStandaloneExpanded((e) => !e)}
+                        className="flex items-center gap-2 font-medium text-zinc-300 hover:text-white"
+                      >
+                        <span className="text-zinc-500">{standaloneExpanded ? '▾' : '▸'}</span>
+                        <span>⚡ Task-uri Ad-hoc ({standaloneTasks.length})</span>
+                      </button>
 
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setInlineAdhocOpen((o) => !o);
-                        setStandaloneExpanded(true);
-                      }}
-                      className="rounded-md bg-white/[0.06] px-2.5 py-0.5 text-[11px] text-zinc-300 transition hover:bg-white/[0.12] hover:text-white"
-                    >
-                      + Task ad-hoc
-                    </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setInlineAdhocOpen((o) => !o);
+                          setStandaloneExpanded(true);
+                        }}
+                        className="rounded-md bg-white/[0.06] px-2 py-0.5 text-[10px] text-zinc-300 transition hover:bg-white/[0.12] hover:text-white"
+                      >
+                        + Ad-hoc
+                      </button>
+                    </div>
                   </div>
 
                   {inlineAdhocOpen && (
                     <form
                       onSubmit={handleCreateAdhocTask}
-                      className="grid gap-2 border-t border-white/[0.05] bg-[#14161C] px-8 py-2.5 text-xs sm:grid-cols-[1fr_150px_185px_185px_auto]"
+                      className="sticky left-0 z-20 grid max-w-5xl gap-2 border-t border-white/[0.05] bg-[#14161C] px-8 py-2.5 text-xs sm:grid-cols-[1fr_150px_185px_185px_auto]"
                     >
                       <input
                         type="text"
@@ -1777,10 +2277,9 @@ export function WorkspaceView({
 
                   {standaloneExpanded &&
                     (standaloneTasks.length === 0 ? (
-                      <div className="px-8 py-4 text-[11px] text-zinc-600">
+                      <div className="sticky left-0 w-fit px-8 py-4 text-[11px] text-zinc-600">
                         Niciun task fără proiect în acest filtru. Poți crea unul rapid cu{' '}
-                        <strong>+ Task ad-hoc</strong> sau promova orice task la proiect din
-                        detaliile lui.
+                        <strong>+ Ad-hoc</strong>.
                       </div>
                     ) : (
                       standaloneTasks.map((t) => renderTaskAndSubtasksRows(t, true))
@@ -1869,129 +2368,219 @@ export function WorkspaceView({
         </div>
       )}
 
-      {/* 3. CALENDAR VIEW LUNAR */}
+      {/* 3. CALENDAR VIEW CONTINUU (INFINITE VERTICAL SCROLL PE LUNI & ANI) */}
       {viewMode === 'calendar' && (
-        <div className="flex-1 overflow-y-auto p-5">
-          <div className="mx-auto max-w-6xl space-y-3">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-3">
-                <h3 className="text-sm font-semibold text-zinc-100">
-                  {MONTHS_SHORT[monthCalendarDays.month]} {monthCalendarDays.year}
-                </h3>
-                {outlookEvents.length > 0 && (
-                  <span className="rounded-full bg-indigo-500/15 px-2.5 py-0.5 text-[11px] text-indigo-300">
-                    {outlookEvents.length} evenimente Outlook
-                  </span>
-                )}
-              </div>
-
-              <div className="flex items-center rounded-lg border border-white/[0.07] bg-white/[0.03] text-xs">
-                <button
-                  type="button"
-                  onClick={() => setPeriodOffset((o) => o - 1)}
-                  className="px-2.5 py-1 text-zinc-400 hover:text-white"
-                >
-                  ‹
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setPeriodOffset(0)}
-                  className="border-x border-white/[0.06] px-3 py-1 text-zinc-300 hover:text-white"
-                >
-                  Azi
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setPeriodOffset((o) => o + 1)}
-                  className="px-2.5 py-1 text-zinc-400 hover:text-white"
-                >
-                  ›
-                </button>
-              </div>
+        <div className="flex min-h-0 flex-1 flex-col">
+          {/* Bară rapidă Calendar */}
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.06] bg-[#13151A] px-5 py-2.5 text-xs">
+            <div className="flex items-center gap-3">
+              <span className="font-medium text-zinc-200">
+                Calendar Continuu ({infiniteCalendarMonths[0]?.year} –{' '}
+                {infiniteCalendarMonths[infiniteCalendarMonths.length - 1]?.year})
+              </span>
+              {outlookEvents.length > 0 && (
+                <span className="rounded-full bg-indigo-500/15 px-2.5 py-0.5 text-[11px] text-indigo-300">
+                  {outlookEvents.length} evenimente Outlook
+                </span>
+              )}
             </div>
 
-            <div className="grid grid-cols-7 overflow-hidden rounded-2xl border border-white/[0.06] bg-[#13151A]">
-              {['Luni', 'Marți', 'Miercuri', 'Joi', 'Vineri', 'Sâmbătă', 'Duminică'].map((d) => (
-                <div
-                  key={d}
-                  className="border-b border-r border-white/[0.05] py-2 text-center text-[11px] font-medium text-zinc-500"
-                >
-                  {d}
-                </div>
-              ))}
-
-              {monthCalendarDays.cells.map((iso, idx) => {
-                if (!iso) {
-                  return (
-                    <div
-                      key={`empty-cal-${idx}`}
-                      className="min-h-[110px] border-b border-r border-white/[0.04] bg-black/20"
-                    />
-                  );
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => {
+                  if (calendarScrollRef.current) {
+                    pendingCalPrependHeightRef.current =
+                      calendarScrollRef.current.scrollHeight;
+                  }
+                  setCalRange((prev) => ({ ...prev, startOffset: prev.startOffset - 6 }));
+                }}
+                className="rounded-lg border border-white/[0.07] bg-white/[0.03] px-2.5 py-1 text-[11px] text-zinc-300 hover:text-white"
+              >
+                ↑ +6 luni trecut
+              </button>
+              <button
+                type="button"
+                onClick={scrollCalendarToToday}
+                className="rounded-lg border border-emerald-500/30 bg-emerald-500/15 px-3 py-1 text-[11px] font-medium text-emerald-300 hover:bg-emerald-500/25"
+              >
+                Azi
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  setCalRange((prev) => ({ ...prev, endOffset: prev.endOffset + 6 }))
                 }
+                className="rounded-lg border border-white/[0.07] bg-white/[0.03] px-2.5 py-1 text-[11px] text-zinc-300 hover:text-white"
+              >
+                ↓ +6 luni viitor
+              </button>
+            </div>
+          </div>
 
-                const dayTasks = visibleTasks.filter((t) => {
-                  const s = t.start_date || t.deadline;
-                  const e = t.deadline || s;
-                  return Boolean(s && e && iso >= s && iso <= e);
-                });
-
-                const dayOutlook = outlookEvents.filter((ev) => {
-                  if (ev.isAppSyncedTask) return false;
-                  const s = ev.start.slice(0, 10);
-                  const e = ev.end ? ev.end.slice(0, 10) : s;
-                  return Boolean(s && iso >= s && iso <= e);
-                });
-
-                const isToday = iso === todayIso;
+          <div
+            ref={calendarScrollRef}
+            onScroll={handleCalendarScroll}
+            className="min-h-0 flex-1 overflow-y-auto px-5 py-4"
+          >
+            <div className="mx-auto max-w-6xl space-y-6">
+              {infiniteCalendarMonths.map((monthBlock) => {
+                const isCurrentMonth = monthBlock.offset === 0;
+                const isJan = monthBlock.month === 0;
 
                 return (
-                  <div
-                    key={iso}
-                    className={`min-h-[110px] border-b border-r border-white/[0.04] p-2 text-xs ${
-                      isToday ? 'bg-emerald-500/[0.05]' : ''
-                    }`}
+                  <section
+                    key={monthBlock.key}
+                    data-month-offset={monthBlock.offset}
+                    className="space-y-2"
                   >
                     <div
-                      className={`mb-1.5 font-mono text-[11px] ${
-                        isToday ? 'font-bold text-emerald-400' : 'text-zinc-500'
+                      className={`sticky top-0 z-10 flex items-center justify-between rounded-xl border px-4 py-2 backdrop-blur-md ${
+                        isCurrentMonth
+                          ? 'border-emerald-500/30 bg-[#121a18]/90 text-emerald-300'
+                          : isJan
+                            ? 'border-indigo-400/30 bg-[#151726]/90 text-indigo-200'
+                            : 'border-white/[0.06] bg-[#14161D]/90 text-zinc-200'
                       }`}
                     >
-                      {Number(iso.slice(8, 10))}
+                      <h3 className="text-sm font-semibold">
+                        {MONTHS_FULL[monthBlock.month]} {monthBlock.year}
+                      </h3>
+                      <div className="flex items-center gap-2 text-[11px]">
+                        {isCurrentMonth && (
+                          <span className="rounded-full bg-emerald-500/20 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">
+                            Luna curentă
+                          </span>
+                        )}
+                        {isJan && !isCurrentMonth && (
+                          <span className="rounded-full bg-indigo-500/20 px-2 py-0.5 font-mono text-[10px] font-semibold text-indigo-300">
+                            An nou · {monthBlock.year}
+                          </span>
+                        )}
+                      </div>
                     </div>
 
-                    <div className="space-y-1">
-                      {dayOutlook.slice(0, 2).map((ev) => (
-                        <a
-                          key={ev.id}
-                          href={ev.onlineMeetingUrl || ev.webLink || '#'}
-                          target={ev.onlineMeetingUrl || ev.webLink ? '_blank' : undefined}
-                          rel="noopener noreferrer"
-                          className="block truncate rounded-md bg-indigo-500/15 px-1.5 py-0.5 text-[10px] text-indigo-200 hover:bg-indigo-500/25"
-                        >
-                          {!ev.isAllDay ? `${ev.start.slice(11, 16)} ` : ''}
-                          {ev.subject}
-                        </a>
-                      ))}
-
-                      {dayTasks.slice(0, 3).map((t) => {
-                        const dept = DEPARTMENTS[t.department] || DEPARTMENTS.Board;
-                        return (
-                          <button
-                            key={t.id}
-                            type="button"
-                            onClick={() => onOpenTaskModal(t)}
-                            className="flex w-full items-center gap-1.5 truncate rounded-md bg-white/[0.05] px-1.5 py-0.5 text-left text-[10px] text-zinc-200 hover:bg-white/[0.1]"
+                    <div className="grid grid-cols-7 overflow-hidden rounded-2xl border border-white/[0.06] bg-[#13151A]">
+                      {['Luni', 'Marți', 'Miercuri', 'Joi', 'Vineri', 'Sâmbătă', 'Duminică'].map(
+                        (d) => (
+                          <div
+                            key={`${monthBlock.key}-${d}`}
+                            className="border-b border-r border-white/[0.05] py-1.5 text-center text-[10px] font-medium text-zinc-500"
                           >
-                            <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${dept.dotBg}`} />
-                            <span className="truncate">{t.title}</span>
-                          </button>
+                            {d}
+                          </div>
+                        )
+                      )}
+
+                      {monthBlock.cells.map((iso, idx) => {
+                        if (!iso) {
+                          return (
+                            <div
+                              key={`empty-${monthBlock.key}-${idx}`}
+                              className="min-h-[96px] border-b border-r border-white/[0.04] bg-black/20"
+                            />
+                          );
+                        }
+
+                        const dayTasks = visibleTasks.filter((t) => {
+                          const s = t.start_date || t.deadline;
+                          const e = t.deadline || s;
+                          return Boolean(s && e && iso >= s && iso <= e);
+                        });
+
+                        const dayProjectsStartOrEnd = visibleProjects.filter(
+                          (p) => p.start_date === iso || p.deadline === iso
+                        );
+
+                        const dayOutlook = outlookEvents.filter((ev) => {
+                          if (ev.isAppSyncedTask) return false;
+                          const s = ev.start.slice(0, 10);
+                          const e = ev.end ? ev.end.slice(0, 10) : s;
+                          return Boolean(s && iso >= s && iso <= e);
+                        });
+
+                        const isToday = iso === todayIso;
+
+                        return (
+                          <div
+                            key={iso}
+                            className={`min-h-[96px] border-b border-r border-white/[0.04] p-1.5 text-xs ${
+                              isToday
+                                ? 'bg-emerald-500/[0.08] ring-1 ring-inset ring-emerald-500/35'
+                                : ''
+                            }`}
+                          >
+                            <div
+                              className={`mb-1 flex items-center justify-between font-mono text-[11px] ${
+                                isToday ? 'font-bold text-emerald-400' : 'text-zinc-500'
+                              }`}
+                            >
+                              <span>{Number(iso.slice(8, 10))}</span>
+                              {isToday && (
+                                <span className="text-[9px] uppercase text-emerald-400">Azi</span>
+                              )}
+                            </div>
+
+                            <div className="space-y-1">
+                              {dayProjectsStartOrEnd.slice(0, 2).map((p) => (
+                                <button
+                                  key={`p-${p.id}-${iso}`}
+                                  type="button"
+                                  onClick={() => openProjectDrawer(p)}
+                                  className="block w-full truncate rounded-md border border-amber-400/25 bg-amber-500/15 px-1.5 py-0.5 text-left text-[10px] font-medium text-amber-200 hover:bg-amber-500/25"
+                                >
+                                  {p.start_date === iso ? '▶ ' : '🏁 '}
+                                  {p.title}
+                                </button>
+                              ))}
+
+                              {dayOutlook.slice(0, 2).map((ev) => (
+                                <a
+                                  key={ev.id}
+                                  href={ev.onlineMeetingUrl || ev.webLink || '#'}
+                                  target={ev.onlineMeetingUrl || ev.webLink ? '_blank' : undefined}
+                                  rel="noopener noreferrer"
+                                  className="block truncate rounded-md bg-indigo-500/15 px-1.5 py-0.5 text-[10px] text-indigo-200 hover:bg-indigo-500/25"
+                                >
+                                  {!ev.isAllDay ? `${ev.start.slice(11, 16)} ` : ''}
+                                  {ev.subject}
+                                </a>
+                              ))}
+
+                              {dayTasks.slice(0, 3).map((t) => {
+                                const dept = DEPARTMENTS[t.department] || DEPARTMENTS.Board;
+                                return (
+                                  <button
+                                    key={t.id}
+                                    type="button"
+                                    onClick={() => onOpenTaskModal(t)}
+                                    className="flex w-full items-center gap-1.5 truncate rounded-md bg-white/[0.05] px-1.5 py-0.5 text-left text-[10px] text-zinc-200 hover:bg-white/[0.1]"
+                                  >
+                                    <span
+                                      className={`h-1.5 w-1.5 shrink-0 rounded-full ${dept.dotBg}`}
+                                    />
+                                    <span className="truncate">{t.title}</span>
+                                  </button>
+                                );
+                              })}
+
+                              {dayTasks.length > 3 && (
+                                <div className="px-1 text-[9px] text-zinc-500">
+                                  +{dayTasks.length - 3} alte task-uri
+                                </div>
+                              )}
+                            </div>
+                          </div>
                         );
                       })}
                     </div>
-                  </div>
+                  </section>
                 );
               })}
+
+              <div className="py-4 text-center text-[11px] text-zinc-500">
+                Derulează mai jos ca să încarci automat următoarele luni...
+              </div>
             </div>
           </div>
         </div>
@@ -2038,7 +2627,9 @@ export function WorkspaceView({
                       <td className="px-4 py-2.5 text-zinc-400">
                         {t.assignee_id ? personMap.get(t.assignee_id)?.full_name : 'Nealocat'}
                       </td>
-                      <td className="px-4 py-2.5 font-mono text-[11px] text-zinc-400">{t.status}</td>
+                      <td className="px-4 py-2.5 font-mono text-[11px] text-zinc-400">
+                        {t.status}
+                      </td>
                       <td className="px-4 py-2.5 font-mono text-[11px] text-zinc-500">
                         {t.deadline || '-'}
                       </td>
@@ -2196,7 +2787,7 @@ export function WorkspaceView({
 
               <div>
                 <label className="mb-1 block text-[11px] text-zinc-500">
-                  Perioadă (Start → Deadline)
+                  Perioadă oficială (Start → Deadline)
                 </label>
                 <CalendarRangePicker
                   startDate={drawerStart}
@@ -2302,7 +2893,11 @@ export function WorkspaceView({
               <div className="flex items-center justify-between">
                 <h4 className="font-medium text-zinc-200">
                   Task-uri &amp; Milestone-uri (
-                  {tasks.filter((t) => t.project_id === selectedProject.id && !t.parent_task_id).length}
+                  {
+                    tasks.filter(
+                      (t) => t.project_id === selectedProject.id && !t.parent_task_id
+                    ).length
+                  }
                   )
                 </h4>
                 <button
@@ -2336,7 +2931,7 @@ export function WorkspaceView({
                       required
                       value={drawerNewTaskTitle}
                       onChange={(e) => setDrawerNewTaskTitle(e.target.value)}
-                      placeholder="Titlu task sau milestone..."
+                      placeholder="Titlu task sau prep task..."
                       className="flex-1 rounded-lg border border-white/[0.08] bg-white/[0.03] px-2.5 py-1 text-zinc-100 focus:outline-none"
                     />
                   </div>

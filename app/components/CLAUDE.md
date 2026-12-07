@@ -1,0 +1,25 @@
+# app/components — UI client
+
+- Toate componentele sunt client components: `'use client'` pe prima linie, **named exports**
+  (`export function TasksView(...)`), montate din `app/page.tsx` sau dintr-un view părinte.
+- **Date:** doar prin `fetch('/api/...')`. Niciodată Supabase / Azure / Graph direct din componente.
+  Din modulele server-only din `lib/` (`outlook-graph`, `live-crm-context`, `docx-builder`) și din
+  `app/api/**` se importă **doar** `import type`.
+- **Stare globală** (people, projects, tasks, notes, events, …) trăiește în `app/page.tsx` și
+  coboară prin props, împreună cu callback-uri de reîncărcare. Nu crea copii paralele ale ei.
+- Mutările CRM/PM merg prin `POST /api/pmp` cu `{ action: '...', ... }`.
+- **Stil:** Tailwind 4 (clase utilitare; globale în `app/globals.css`). Culori și etichete pentru
+  departamente/priorități din `DEPARTMENTS` și `PRIORITY_META` (`lib/pmp-types.ts`), nu hardcodate.
+- Texte vizibile în română, cu diacritice.
+
+## Fișiere mari
+`AlumnBotView.tsx` și `WorkspaceView.tsx` au ~3100 linii: caută cu Grep și citește doar secțiunea
+relevantă. Funcționalitate nouă (modal, panou, card) → fișier nou în acest folder, importat de acolo.
+
+## Componente speciale
+- `ExcalidrawDiagram.tsx` — browser-only; se încarcă cu `next/dynamic` (vezi `AlumnBotView.tsx`) și
+  importă `@excalidraw/mermaid-to-excalidraw` dinamic. Păstrează pattern-ul; starea se ține în `localStorage`.
+- `StatsChart.tsx` — Recharts; consumă blocurile JSON ```chart emise de AI.
+- Blocurile ```mermaid și ```chart au un contract fix cu `lib/system-prompt.ts` — dacă schimbi
+  parsarea aici, actualizează și promptul (și invers).
+- Exportul Gantt/PDF folosește `lib/gantt-export.ts` (client-only, deschide fereastră nouă).

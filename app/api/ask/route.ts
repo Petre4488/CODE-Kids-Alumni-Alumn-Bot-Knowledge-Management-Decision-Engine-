@@ -11,16 +11,20 @@ import {
   stripThinkingBlock,
 } from '../../lib/model-router';
 
-const supabase = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL!,
-  process.env.SUPABASE_SECRET_KEY!
-);
+function getSupabase() {
+  return createClient(
+    process.env.NEXT_PUBLIC_SUPABASE_URL!,
+    process.env.SUPABASE_SECRET_KEY!
+  );
+}
 
-const azure = new AzureOpenAI({
-  endpoint: process.env.AZURE_OPENAI_ENDPOINT!,
-  apiKey: process.env.AZURE_OPENAI_API_KEY!,
-  apiVersion: '2025-04-01-preview',
-});
+function getAzureClient() {
+  return new AzureOpenAI({
+    endpoint: process.env.AZURE_OPENAI_ENDPOINT!,
+    apiKey: process.env.AZURE_OPENAI_API_KEY!,
+    apiVersion: '2025-04-01-preview',
+  });
+}
 
 export interface AiProposedTask {
   id: string;
@@ -59,6 +63,47 @@ export interface AiActionPlan {
   tasks: AiProposedTask[];
 }
 
+export interface AiDocExport {
+  fileType: 'docx' | 'xlsx';
+  suggestedTemplateId: string | null;
+  fileName: string;
+  docxData?: {
+    titlu: string;
+    subtitlu?: string;
+    data: string;
+    autor: string;
+    departament: string;
+    introducere?: string;
+    blocks?: {
+      type: 'heading' | 'paragraph' | 'bullets' | 'callout' | 'table' | 'signature';
+      level?: 1 | 2;
+      text?: string;
+      items?: string[];
+      tone?: 'info' | 'warning' | 'success';
+      title?: string;
+      headers?: string[];
+      rows?: (string | number)[][];
+      leftRole?: string;
+      leftName?: string;
+      rightRole?: string;
+      rightName?: string;
+    }[];
+    sectiuni?: { subtitlu: string; continut: string }[];
+    incheiere?: string;
+    campuri_extra?: Record<string, string>;
+  };
+  xlsxData?: {
+    titlu: string;
+    data: string;
+    autor: string;
+    departament: string;
+    observatii?: string;
+    headers: string[];
+    rows: (string | number)[][];
+    campuri_extra?: Record<string, string>;
+  };
+}
+
 interface ChatMessage {
   role: 'user' | 'assistant';
   content: string;
@@ -86,6 +131,7 @@ interface WebResult {
 }
 
 async function getAllTimeUsage() {
+  const supabase = getSupabase();
   const { data } = await supabase
     .from('chat_logs')
     .select('total_tokens, estimated_cost_usd');
@@ -243,6 +289,115 @@ function extractAndNormalizeActionPlan(
   }
 }
 
+function extractBalancedJson(
+  text: string,
+  startIdx: number
+): { jsonStr: string; endIdx: number } | null {
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+
+  for (let i = startIdx; i < text.length; i++) {
+    const ch = text[i];
+    if (inString) {
+      if (escaped) {
+        escaped = false;
+      } else if (ch === '\\') {
+        escaped = true;
+      } else if (ch === '"') {
+        inString = false;
+      }
+    } else {
+      if (ch === '"') {
+        inString = true;
+      } else if (ch === '{') {
+        depth++;
+      } else if (ch === '}') {
+        depth--;
+        if (depth === 0) {
+          return { jsonStr: text.slice(startIdx, i + 1), endIdx: i + 1 };
+        }
+      }
+    }
+  }
+  return null;
+}
+
+function extractDocExport(
+  rawText: string,
+  templates: { id: string; file_type: string }[]
+): { cleanAnswer: string; docExport: AiDocExport | null } {
+  let jsonCandidate: string | null = null;
+  let stripStart = -1;
+  let stripEnd = -1;
+
+  // 1. Varianta cu backtick-uri: ```doc_export ... ``` sau ```json ... ```
+  const fencedRegex = /```(?:doc_export|json)?\s*([\s\S]*?)```/gi;
+  let m: RegExpExecArray | null;
+  while ((m = fencedRegex.exec(rawText)) !== null) {
+    const body = m[1].trim();
+    if (body.startsWith('{') && /"fileType"\s*:\s*"(docx|xlsx)"/i.test(body)) {
+      jsonCandidate = body;
+      stripStart = m.index;
+      stripEnd = fencedRegex.lastIndex;
+      break;
+    }
+  }
+
+  // 2. Fallback fără backtick-uri: doc_export\n{...}
+  if (!jsonCandidate) {
+    const bareMatch = rawText.match(/(?:\*\*|__)?\bdoc_export\b(?:\*\*|__)?\s*:?\s*\{/i);
+    if (bareMatch && bareMatch.index !== undefined) {
+      const braceIdx = bareMatch.index + bareMatch[0].length - 1;
+      const balanced = extractBalancedJson(rawText, braceIdx);
+      if (balanced) {
+        jsonCandidate = balanced.jsonStr;
+        stripStart = bareMatch.index;
+        stripEnd = balanced.endIdx;
+      }
+    }
+  }
+
+  if (!jsonCandidate || stripStart === -1) {
+    return { cleanAnswer: rawText, docExport: null };
+  }
+
+  try {
+    const parsed = JSON.parse(jsonCandidate);
+    if (!parsed || (!parsed.docxData && !parsed.xlsxData)) {
+      return { cleanAnswer: rawText, docExport: null };
+    }
+
+    const fileType: 'docx' | 'xlsx' = parsed.fileType === 'xlsx' ? 'xlsx' : 'docx';
+    const validIds = new Set(
+      templates.filter((t) => t.file_type === fileType).map((t) => t.id)
+    );
+    const suggestedTemplateId =
+      parsed.suggestedTemplateId && validIds.has(String(parsed.suggestedTemplateId))
+        ? String(parsed.suggestedTemplateId)
+        : templates.find((t) => t.file_type === fileType)?.id || null;
+
+    const cleanAnswer = (
+      rawText.slice(0, stripStart) + rawText.slice(stripEnd)
+    ).trim();
+
+    return {
+      cleanAnswer,
+      docExport: {
+        fileType,
+        suggestedTemplateId,
+        fileName: String(
+          parsed.fileName || `Document_Alumni_${new Date().toISOString().slice(0, 10)}`
+        ),
+        docxData: parsed.docxData || undefined,
+        xlsxData: parsed.xlsxData || undefined,
+      },
+    };
+  } catch {
+    return { cleanAnswer: rawText, docExport: null };
+  }
+}
+
 export async function GET() {
   const allTime = await getAllTimeUsage();
   return NextResponse.json({ allTime });
@@ -250,12 +405,13 @@ export async function GET() {
 
 export async function POST(req: NextRequest) {
   try {
+    const supabase = getSupabase();
+    const azure = getAzureClient();
     const body = await req.json();
     const rawQuestion: string = body.question?.trim() || '';
     const department: string | null = body.department || null;
     const requestedMode: ThinkingMode = body.thinkingMode || 'rapid';
     const autoEscalate: boolean = body.autoEscalate !== false;
-    const history: ChatMessage[] = Array.isArray(body.history) ? body.history.slice(-6) : [];
 
     if (!rawQuestion) {
       return NextResponse.json({ error: 'Întrebarea nu poate fi goală.' }, { status: 400 });
@@ -264,30 +420,57 @@ export async function POST(req: NextRequest) {
     const usedWeb = /^\/web\b/i.test(rawQuestion) || Boolean(body.webSearch);
     const question = rawQuestion.replace(/^\/web\b\s*/i, '').trim() || rawQuestion;
 
+    // Memorie extinsă: ultimele 20 mesaje (10 schimburi); mesajele vechi ale bot-ului > 1400 char se scurtează ușor
+    const rawHistory: ChatMessage[] = Array.isArray(body.history)
+      ? body.history.slice(-20)
+      : [];
+    const history: ChatMessage[] = rawHistory.map((m, idx) => {
+      const isRecent = idx >= rawHistory.length - 6;
+      if (!isRecent && m.role === 'assistant' && m.content.length > 1400) {
+        return {
+          role: m.role,
+          content: `${m.content.slice(0, 1400)}... [rezumat anterior]`,
+        };
+      }
+      return m;
+    });
+
+    // Ancorare RAG pe subiectul anterior dacă follow-up-ul e scurt (ex: "fă un word din astea")
+    const lastUserFromHistory = [...history]
+      .reverse()
+      .find((m) => m.role === 'user')?.content;
+
+    const ragQuery =
+      question.length < 110 && lastUserFromHistory
+        ? `${lastUserFromHistory.slice(0, 260)} — ${question}`
+        : question;
+
     // 1. Embeddings
     const embRes = await azure.embeddings.create({
       model: process.env.AZURE_EMBEDDING_DEPLOYMENT!,
-      input: question,
+      input: ragQuery,
     });
     const embeddingTokens = embRes.usage?.total_tokens ?? 0;
     const queryEmbedding = embRes.data[0].embedding;
 
-    // 2. Hybrid search în documente + Notes + Live CRM + IDs pentru propuneri task/proiect
-    const [docsRes, notesRes, liveCrmContext, projectsRes, peopleRes] = await Promise.all([
-      supabase.rpc('match_documents', {
-        query_embedding: queryEmbedding,
-        query_text: question,
-        match_count: 6,
-        filter_department: department,
-      }),
-      supabase.rpc('match_memory_notes', {
-        query_embedding: queryEmbedding,
-        match_count: 3,
-      }),
-      buildLiveCrmContext(department),
-      supabase.from('projects').select('id, title, department, is_core_team'),
-      supabase.from('people').select('id, full_name, role, department'),
-    ]);
+    // 2. Hybrid search în documente + Notes + Live CRM + IDs + Template-uri
+    const [docsRes, notesRes, liveCrmContext, projectsRes, peopleRes, templatesRes] =
+      await Promise.all([
+        supabase.rpc('match_documents', {
+          query_embedding: queryEmbedding,
+          query_text: ragQuery,
+          match_count: 6,
+          filter_department: department,
+        }),
+        supabase.rpc('match_memory_notes', {
+          query_embedding: queryEmbedding,
+          match_count: 3,
+        }),
+        buildLiveCrmContext(department),
+        supabase.from('projects').select('id, title, department, is_core_team'),
+        supabase.from('people').select('id, full_name, role, department'),
+        supabase.from('doc_templates').select('id, name, file_type, category'),
+      ]);
 
     if (docsRes.error) {
       console.error('Supabase RPC error:', docsRes.error);
@@ -296,6 +479,7 @@ export async function POST(req: NextRequest) {
 
     const projectsList = projectsRes.data || [];
     const peopleList = peopleRes.data || [];
+    const templatesList = templatesRes.data || [];
 
     const matched = ((docsRes.data as MatchedChunk[]) || []).filter((c) => c.similarity >= 0.35);
     const matchedNotes = ((notesRes.data as MatchedNote[]) || []).filter((n) => n.similarity >= 0.38);
@@ -366,10 +550,23 @@ export async function POST(req: NextRequest) {
     }\nOAMENI:\n${
       peopleList.length
         ? peopleList
-            .map((p) => `- id="${p.id}" | name="${p.full_name}" | role="${p.role}" | dept="${p.department}"`)
+            .map(
+              (p) =>
+                `- id="${p.id}" | name="${p.full_name}" | role="${p.role}" | dept="${p.department}"`
+            )
             .join('\n')
         : '- Nicio persoană.'
     }`;
+
+    const templatesContext = templatesList.length
+      ? `\n\n=== TEMPLATE-URI DOCUMENTE ÎNCĂRCATE ===\n` +
+        templatesList
+          .map(
+            (t) =>
+              `- id="${t.id}" | type="${t.file_type}" | name="${t.name}" | category="${t.category}"`
+          )
+          .join('\n')
+      : '\n\n=== TEMPLATE-URI DOCUMENTE ===\nNiciun template încărcat încă.';
 
     const pmpActionInstruction = `
 # PROPUNERE EXECUTABILĂ DE PROIECTE & TASK-URI (DOAR LA CERERE)
@@ -379,24 +576,60 @@ export async function POST(req: NextRequest) {
 - Format JSON exact în interiorul \`\`\`pmp_plan\`:
 {"summary":"Rezumat scurt","project":{"mode":"none"|"existing"|"new","existing_project_id":null,"title":"","description":null,"department":"Board","owner_id":null,"is_core_team":false,"needs_pm_sync":false,"start_date":"${todayIso}","deadline":null},"tasks":[{"title":"Titlu task","description":null,"type":"task","department":"Board","assignee_id":null,"priority":"medium","estimated_hours":2,"start_date":"${todayIso}","deadline":"${todayIso}","is_my_task":true,"needs_pm_sync":false}]}`;
 
+    const detailedNoteInstruction = `
+- NU afișa niciodată UUID-uri brute (ex: id="3fb29781-...") în textul răspunsului pentru utilizator; folosește UUID-urile STRICT în blocurile JSON pmp_plan/doc_export.
+- Când citezi surse în text, păstrează mențiunile scurte între paranteze pătrate (ex: [CRM Live], [Ghid 2027], [Tabăra Noiembrie 2026]) — interfața le transformă automat în etichete compacte.
+# REGULĂ PROPUNERE NOTĂ ÎN MEMORIE (PRIORITATE MAXIMĂ — ÎNLOCUIEȘTE VECHIUL [NOTE_PROPOSAL])
+- Când propui salvarea unei decizii, reguli sau informații noi în Notes, NU folosi formatul scurt [NOTE_PROPOSAL: ...] pe o singură linie.
+- Folosește OBLIGATORIU un bloc multi-linie la finalul răspunsului:
+\`\`\`note_proposal
+Titlu scurt al deciziei / subiectului
+- Decizie centrală: ...
+- Detalii, cifre și praguri exacte: ...
+- Reguli, excepții și condiții: ...
+- Responsabili, roluri și pași următori: ...
+\`\`\`
+- Scrie nota DETALIAT (5–10 rânduri clare, cu liniuțe "- "), fără să comprimi ideile cu ";" și fără simboluri markdown "**".
+- Păstrează TOATE punctele, cifrele și nuanțele confirmate de Petre în conversație. Dacă Petre cere explicit mai multe detalii sau rânduri în plus, extinde corespunzător blocul \`\`\`note_proposal\`\`\`.`;
+
+    const docExportInstruction = `
+# GENERARE DOCUMENT WORD (.docx) SAU EXCEL (.xlsx) (DOAR LA CERERE)
+- DOAR când Petre cere explicit generarea/exportul unui document Word (.docx) sau a unui fișier Excel (.xlsx), adaugă LA FINALUL răspunsului un bloc \`\`\`doc_export ... \`\`\` cu JSON valid.
+- CALITATE DOCUMENT WORD (OBLIGATORIU — NU SCRIE CA NIȘTE NOTIȚE!):
+  1. Scrie ca un document oficial / executiv Fundația Progress & CODE Kids, gata de publicat sau trimis partenerilor/echipei — cu paragrafe cursive, fraze complete și structură clară (NU o listă plată de notițe brute).
+  2. NU pune niciodată paranteze tehnice interne gen "(Sursa: LIVE CRM & PMP DATABASE)" sau "(Sursa: NOTIȚĂ PETRE)" în textul documentului (citările rămân DOAR în mesajul din chat).
+  3. Folosește array-ul "blocks" combinând inteligent:
+     - {"type":"heading","level":1,"text":"1. Titlu secțiune"} și level 2 pentru subsecțiuni
+     - {"type":"paragraph","text":"Paragraf cursiv cu **termeni cheie evidențiați bold**."}
+     - {"type":"bullets","items":["**Etichetă:** explicație clară"]} (doar unde chiar are sens o listă)
+     - {"type":"table","headers":["Coloana 1","Coloana 2","Termen"],"rows":[["Acțiune","Responsabil","17.12.2026"]]} — OBLIGATORIU folosește tabele pentru planuri de acțiune, responsabilități, termene, roluri sau comparații!
+     - {"type":"callout","tone":"info"|"warning"|"success","title":"Titlu casetă","text":"Mesaj cheie sau avertizare importantă"}
+- Format exact pentru Word (.docx):
+{"fileType":"docx","suggestedTemplateId":"uuid-sau-null","fileName":"Nume_Fisier","docxData":{"titlu":"Titlu oficial","subtitlu":"Subtitlu scurt descriptiv","data":"${todayIso}","autor":"Cîrceag Petre","departament":"Board / Management","introducere":"Paragraf executiv de context (2-3 fraze cursive).","blocks":[{"type":"heading","level":1,"text":"1. ..."},{"type":"paragraph","text":"..."},{"type":"table","headers":["..."],"rows":[["..."]]},{"type":"callout","tone":"warning","title":"Riscuri & Atenționări","text":"..."}],"incheiere":"Concluzie clară și apel la acțiune."}}
+- Format pentru Excel (.xlsx):
+{"fileType":"xlsx","suggestedTemplateId":"uuid-sau-null","fileName":"Nume_Tabel","xlsxData":{"titlu":"Titlu raport","data":"${todayIso}","autor":"Cîrceag Petre","departament":"Board / Management","observatii":"","headers":["Col 1","Col 2","Col 3"],"rows":[["Valoare 1","Valoare 2",10]]}}`;
+
     const escalationGuardInstruction =
       autoEscalate && modelConfig.effectiveMode === 'rapid'
         ? `\n\n[AUTO-ESCALATION]: Dacă observi ORICE neconcordanță, contradicție, diferență de cifre/termene între documente, date incomplete sau dacă trebuie să sintetizezi roluri/structuri complexe, nu răspunde tu — returnează DOAR cuvântul exact: [ESCALATE]`
         : '';
 
+    const fullSystemPrompt =
+      ALUMNI_PM_SYSTEM_PROMPT +
+      modelConfig.thinkingPromptInjection +
+      pmpActionInstruction +
+      detailedNoteInstruction +
+      docExportInstruction;
+
     const baseMessages = [
       {
         role: 'system' as const,
-        content:
-          ALUMNI_PM_SYSTEM_PROMPT +
-          modelConfig.thinkingPromptInjection +
-          pmpActionInstruction +
-          escalationGuardInstruction,
+        content: fullSystemPrompt + escalationGuardInstruction,
       },
       ...history.map((m) => ({ role: m.role, content: m.content })),
       {
         role: 'user' as const,
-        content: `CONTEXT DOCUMENTE:\n${docContext}${notesContext}${liveCrmContext}${idLookupContext}${webContext}\n\nÎNTREBARE UTILIZATOR (${usedWeb ? 'CU /web ACTIVAT' : 'FĂRĂ /web'}): ${question}`,
+        content: `CONTEXT DOCUMENTE:\n${docContext}${notesContext}${liveCrmContext}${idLookupContext}${templatesContext}${webContext}\n\nÎNTREBARE UTILIZATOR (${usedWeb ? 'CU /web ACTIVAT' : 'FĂRĂ /web'}): ${question}`,
       },
     ];
 
@@ -429,7 +662,9 @@ export async function POST(req: NextRequest) {
             content:
               ALUMNI_PM_SYSTEM_PROMPT +
               modelConfig.thinkingPromptInjection +
-              pmpActionInstruction,
+              pmpActionInstruction +
+              detailedNoteInstruction +
+              docExportInstruction,
           },
           ...baseMessages.slice(1),
         ],
@@ -439,12 +674,13 @@ export async function POST(req: NextRequest) {
       rawAnswer = stripThinkingBlock(completion.choices[0].message.content || '');
     }
 
-    const { cleanAnswer, actionPlan } = extractAndNormalizeActionPlan(
+    const { cleanAnswer: answerNoPlan, actionPlan } = extractAndNormalizeActionPlan(
       rawAnswer,
       projectsList,
       peopleList,
       department
     );
+    const { cleanAnswer, docExport } = extractDocExport(answerNoPlan, templatesList);
 
     const totalTokens = embeddingTokens + promptTokens + completionTokens;
     const estimatedCostUsd =
@@ -467,6 +703,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({
       answer: cleanAnswer || 'Fără răspuns.',
       actionPlan,
+      docExport,
       sources: uniqueSources,
       notesUsed: matchedNotes.map((n) => ({
         content: n.content,

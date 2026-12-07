@@ -9,16 +9,20 @@ import {
   stripThinkingBlock,
 } from '../../lib/model-router';
 
-const supabase = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL!,
-  process.env.SUPABASE_SECRET_KEY!
-);
+function getSupabase() {
+  return createClient(
+    process.env.NEXT_PUBLIC_SUPABASE_URL!,
+    process.env.SUPABASE_SECRET_KEY!
+  );
+}
 
-const azure = new AzureOpenAI({
-  endpoint: process.env.AZURE_OPENAI_ENDPOINT!,
-  apiKey: process.env.AZURE_OPENAI_API_KEY!,
-  apiVersion: '2025-04-01-preview',
-});
+function getAzureClient() {
+  return new AzureOpenAI({
+    endpoint: process.env.AZURE_OPENAI_ENDPOINT!,
+    apiKey: process.env.AZURE_OPENAI_API_KEY!,
+    apiVersion: '2025-04-01-preview',
+  });
+}
 
 interface MatchedChunk {
   id: string;
@@ -58,6 +62,7 @@ interface IterationHistoryItem {
 }
 
 async function getAllTimeUsage() {
+  const supabase = getSupabase();
   const { data } = await supabase
     .from('chat_logs')
     .select('total_tokens, estimated_cost_usd');
@@ -105,6 +110,9 @@ async function searchWeb(query: string): Promise<WebResult[]> {
 
 export async function POST(req: NextRequest) {
   try {
+    const supabase = getSupabase();
+    const azure = getAzureClient();
+
     const body = await req.json();
     const topic: string = body.topic?.trim() || '';
     const step: number = Number(body.step ?? 0);
@@ -232,83 +240,123 @@ export async function POST(req: NextRequest) {
       };
     }
 
+    // Reguli stricte anti-derapaj (Ancoră pe subiect + pe input-ul lui Petre)
+    const antiDriftRules = `
+# REGULI STRICTE DE ANCORARE (ANTI-DERAPAJ)
+1. Rămâi lipit 100% de SUBIECTUL DECIZIEI: „${topic}”. NU divaga în alte subiecte, departamente sau proceduri necerute.
+2. Tot ce a scris Petre la „CONSTRÂNGERI & DIRECȚII CONFIRMATE DE PETRE” are PRIORITATE ABSOLUTĂ peste orice draft anterior al AI-ului:
+   - Ce a decis sau respins Petre este BĂTUT ÎN CUIE (nu mai readuce opțiuni deja respinse și nu pune din nou întrebări la care a răspuns deja).
+   - Dacă Petre a ales o direcție concretă, rafinează și testează DOAR acea direcție și sub-detaliile ei operaționale.
+3. Fii concis și chirurgical: fără introduceri generice, fără repetiții din pasul anterior și fără UUID-uri brute în text. Citează sursele scurt între paranteze pătrate (ex: [Ghid 2027], [CRM Live]).`;
+
     let stageInstruction = '';
 
     if (step === 0) {
       stageInstruction = `
-MOD LUCRU: DECISION ENGINE — PASUL 0 (ALINIERE & ATACAREA PREMISEI ÎNAINTE DE ITERAȚIA 1 din ${maxIterations}).
+MOD LUCRU: DECISION ENGINE — PASUL 0 (ALINIERE ÎNAINTE DE ITERAȚIA 1 din ${maxIterations}).
 ${
   !researchCache.foundInKb && webSearch
-    ? 'Menționează explicit în prima frază că NU ai găsit informații în documentele interne și că ai făcut research online pe sursele externe atașate.'
+    ? 'Menționează în 1 propoziție că nu există date în documentele interne și folosești sursele online atașate.'
     : researchCache.foundInKb
-      ? 'Menționează pe scurt (2 rânduri) ce ai găsit deja în documentele interne ca punct de plecare.'
-      : 'Menționează pe scurt că pornești fără documente interne și fără căutare online.'
+      ? 'Menționează în 2 rânduri scurte ce apare deja în documentele interne / Notes ca punct de plecare.'
+      : 'Menționează scurt că pornești fără documente interne și fără căutare online.'
 }
 
 SARCINA TA ACUM:
-Nu genera încă soluțiile finale. Înainte de Iterația 1, formulează **3–4 întrebări scurte, tăioase și critice** pentru Petre ca să te asiguri că mergeți pe aceeași idee și să îi ataci presupunerile:
-- Întreabă **de ce** vrea această schimbare / decizie (ce simptom concret din comunitate rezolvă).
-- Întreabă **cum** vede constrângerile reale (timp, retenție, vârsta membrilor 14–17 vs 18+, încărcarea board-ului).
-- Semnalează din start 1–2 capcane ascunse din documentele actuale (dacă există).
-Răspunde direct, structurat numerotat (1, 2, 3, 4), fără umplutură.`;
+Nu genera încă soluții finale. Pune exact **3–4 întrebări scurte, concrete și tăioase** STRICT despre „${topic}” ca să blochezi direcția din start:
+- Ce problemă exactă rezolvă și care e rezultatul dorit.
+- Ce constrângeri reale nu sunt negociabile (timp, oameni, reguli actuale).
+- Semnalează 1–2 capcane reale din documentele existente (doar dacă țin direct de subiect).
+Fără umplutură.`;
     } else if (step < maxIterations) {
       stageInstruction = `
 MOD LUCRU: DECISION ENGINE — ITERAȚIA ${step} DIN ${maxIterations}.
 SARCINA TA ACUM:
-1. Ținând cont de documentele interne / sursele web, de iterațiile anterioare și de feedback-ul lui Petre, propune **${step === 1 ? '3–4 opțiuni/modele distincte' : '2–3 variante rafinate (eliminând ce a picat la testul anterior)'}**.
-2. **Atacă fiecare opțiune în parte** cu un **Mini-SWOT / Stress-Test**:
-   - **De ce merge (Puncte tari):** ancorat în realitatea CODE Kids Alumni.
-   - **De ce crapă (Puncte slabe / Riscuri):** atacă ideea fără menajamente (birocrație, lipsă de retenție, conflict cu procedurile existente).
-   - **Verdict intermediar:** ce ar trebui ajustat la ea.
-3. La final, sub secțiunea **„Întrebări pentru Iterația ${step + 1}:”**, pune **2–3 întrebări țintite** care să atace punctele nevralgice rămase, ca Petre să îți dea direcția pentru următoarea iterație (sau să te lase să continui singur).
-Nu lua decizia în locul lui Petre.`;
+1. Începe cu **„Ancoră curentă (ce e deja bătut în cuie):”** — 2–3 bullet-uri scurte care reflectă exact răspunsul/constrângerile lui Petre (ca dovadă că nu pierzi firul).
+2. Pe baza feedback-ului lui Petre, propune **${
+        step === 1
+          ? '2–3 opțiuni concrete și distincte (strict în cadrul constrângerilor date de el)'
+          : '1–2 variante rafinate care rezolvă exact blocajele din pasul anterior'
+      }**.
+3. Pentru fiecare variantă fă un **Stress-Test scurt**:
+   - **De ce merge:** concret pe realitatea CODE Kids Alumni.
+   - **Unde poate crăpa:** 1–2 riscuri reale, necosmetizate.
+   - **Ajustare recomandată:** cum repari riscul.
+4. Sub **„Întrebări pentru Iterația ${step + 1}:”**, pune exact **2 întrebări scurte** doar despre ce a rămas nerezolvat (NU repeta nimic din pașii anteriori).
+Nu lua decizia finală în locul lui Petre.`;
     } else {
       stageInstruction = `
 MOD LUCRU: DECISION ENGINE — ITERAȚIA ${maxIterations} DIN ${maxIterations} (PROPUNERE FINALĂ).
 SARCINA TA ACUM:
-Sintetizează toate iterațiile, atacurile SWOT și feedback-ul lui Petre într-o **Propunere Finală de Decizie**:
-1. **Modelul / Soluția recomandată:** descriere clară, operațională, adaptată structurii CODE Kids Alumni.
-2. **De ce câștigă față de celelalte variante testate:** argumente concrete.
-3. **Riscuri rămase & Cum le blochezi din start:** 2–3 măsuri preventive.
-4. **Impact pe documentele existente & Pași de implementare:** ce proceduri trebuie actualizate și în ce ordine (fără să modifici tu documentele).
-5. La final, adaugă exact pe ultima linie rezumatul deciziei între paranteze drepte pentru a-l putea salva în Notes dacă Petre aprobă:
-   [FINAL_DECISION_SUMMARY: <rezumat concis în 1-2 fraze al propunerii finale>]
+Sintetizează toate deciziile bătute în cuie de Petre și stress-testele într-o **Propunere Finală de Decizie** clară și direct executabilă:
+1. **Modelul / Decizia recomandată:** reguli exacte, cifre, praguri și responsabilități (respectând 100% feedback-ul lui Petre).
+2. **De ce câștigă față de alternativele testate:** 2–3 argumente concrete.
+3. **Riscuri rămase & Măsuri de blocare:** 2–3 măsuri concrete.
+4. **Pași de implementare & Documente de actualizat:** ordine clară de execuție.
+5. La final, adaugă un bloc multi-linie detaliat (5–8 linii cu „- ”, fără markdown "**") pentru salvarea în Notes dacă Petre aprobă:
+\`\`\`final_decision_summary
+Titlu decizie: ${topic}
+- Decizie principală: ...
+- Reguli, cifre și praguri exacte: ...
+- Responsabili și roluri: ...
+- Riscuri controlate / excepții: ...
+- Pași următori: ...
+\`\`\`
 Menționează clar că decizia finală îi aparține lui Petre.`;
     }
 
+    // Extragem SEPARAT toate deciziile / feedback-urile lui Petre ca ancoră prioritară
+    const petreConstraints = history
+      .filter((h) => h.userFeedback && h.userFeedback.trim())
+      .map(
+        (h) =>
+          `- [După ${h.step === 0 ? 'Pas 0' : `Iterația ${h.step}`}]: ${h.userFeedback!.trim()}`
+      )
+      .join('\n');
+
+    // Comprimăm draft-urile AI mai vechi (păstrăm integral doar ultimul pas AI, ca să nu se înece în propriul text)
     const historyBlock = history.length
-      ? `\n\n=== ISTORICUL SESIUNII DE DECIZIE (ITERAȚII & FEEDBACK PETRE) ===\n` +
+      ? `\n\n=== EVOLUȚIA ITERAȚIILOR ANTERIOARE ===\n` +
         history
-          .map(
-            (h) =>
-              `--- ${h.step === 0 ? 'PAS 0 (Întrebări Aliniere)' : `ITERAȚIA ${h.step}`} ---\nAI:\n${h.aiOutput}\n${
-                h.userFeedback
-                  ? `\nFEEDBACK / RĂSPUNS PETRE:\n${h.userFeedback}`
-                  : '\n(Petre nu a adăugat feedback la acest pas)'
-              }`
-          )
+          .map((h, idx) => {
+            const isLatest = idx === history.length - 1;
+            const trimmedAi =
+              isLatest || h.aiOutput.length <= 900
+                ? h.aiOutput
+                : `${h.aiOutput.slice(0, 900)}... [rezumat truncat pentru focus]`;
+            return `--- ${h.step === 0 ? 'PAS 0' : `ITERAȚIA ${h.step}`} ---\nAI:\n${trimmedAi}${
+              h.userFeedback
+                ? `\n>>> RĂSPUNS PETRE: ${h.userFeedback}`
+                : '\n>>> (Fără input suplimentar de la Petre)'
+            }`;
+          })
           .join('\n\n')
       : '';
 
+    const petreAnchorBlock = petreConstraints
+      ? `\n\n=== CONSTRÂNGERI & DIRECȚII CONFIRMATE DE PETRE (PRIORITATE MAXIMĂ — NU DEVIA!) ===\n${petreConstraints}`
+      : '';
+
     const liveCrmContext = await buildLiveCrmContext(department);
+
     const completion = await azure.chat.completions.create({
       model: modelConfig.deployment,
       ...(modelConfig.reasoningEffort ? { reasoning_effort: modelConfig.reasoningEffort } : {}),
       messages: [
         {
           role: 'system',
-          content: `${ALUMNI_PM_SYSTEM_PROMPT}${modelConfig.thinkingPromptInjection}\n\n${stageInstruction}`,
+          content: `${ALUMNI_PM_SYSTEM_PROMPT}${modelConfig.thinkingPromptInjection}\n\n${antiDriftRules}\n\n${stageInstruction}`,
         },
         {
           role: 'user',
           content: `SUBIECT DECIZIE: ${topic}
-NUMĂR TOTAL ITERAȚII PLANIFICATE: ${maxIterations}
+PAS CURENT: ${step === 0 ? 'Pas 0 (Aliniere)' : `Iterația ${step} din ${maxIterations}`}
 
 === CONTEXT DOCUMENTE INTERNE ===
 ${researchCache.docContext}
 ${researchCache.notesContext ? `\n=== NOTES CONFIRMATE PETRE ===\n${researchCache.notesContext}` : ''}
-${researchCache.webContext ? `\n=== SURSE RESEARCH ONLINE ===\n${researchCache.webContext}` : ''}
-${historyBlock}`,
+${liveCrmContext}
+${researchCache.webContext ? `\n=== SURSE RESEARCH ONLINE ===\n${researchCache.webContext}` : ''}${historyBlock}${petreAnchorBlock}`,
         },
       ],
     });
