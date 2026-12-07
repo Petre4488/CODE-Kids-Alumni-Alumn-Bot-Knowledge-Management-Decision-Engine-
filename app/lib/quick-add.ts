@@ -2,6 +2,9 @@
 
 import type { Person, PriorityKey } from './pmp-types';
 
+// „maine”, „mâine” sau „măine”. Limitele de cuvânt folosesc \p{L}, pentru că \b nu vede diacriticele ca litere.
+const TOMORROW_TOKEN = /(?<!\p{L})m[a\u00e2\u0103]ine(?!\p{L})/iu;
+
 export function parseQuickTask(
   title: string,
   defaults: {
@@ -32,10 +35,10 @@ export function parseQuickTask(
     finalStart = todayIso;
     finalEnd = todayIso;
     parsedTitle = parsedTitle.replace(/\bazi\b/gi, '').trim();
-  } else if (/\bm[aă]ine\b/i.test(parsedTitle) && !finalEnd && tomorrowIso) {
+  } else if (TOMORROW_TOKEN.test(parsedTitle) && !finalEnd && tomorrowIso) {
     finalStart = tomorrowIso;
     finalEnd = tomorrowIso;
-    parsedTitle = parsedTitle.replace(/\bm[aă]ine\b/gi, '').trim();
+    parsedTitle = parsedTitle.replace(new RegExp(TOMORROW_TOKEN, 'giu'), '').trim();
   }
 
   if (/@vlad\b/i.test(parsedTitle)) {
