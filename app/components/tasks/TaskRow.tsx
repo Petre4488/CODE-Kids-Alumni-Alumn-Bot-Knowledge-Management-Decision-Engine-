@@ -1,6 +1,6 @@
 'use client';
 
-import { postPmp } from '../../lib/pmp-client';
+import { postPmp, promoteTask } from '../../lib/pmp-client';
 import { DEPARTMENTS, Person, PRIORITY_META, Project, TaskItem } from '../../lib/pmp-types';
 
 interface TaskRowProps {
@@ -45,8 +45,7 @@ export function TaskRow({
   }
 
   async function promoteToProject(taskId: string) {
-    await postPmp('promote_task_to_project', { id: taskId });
-    await onRefresh();
+    if (await promoteTask(taskId)) await onRefresh();
   }
 
   return (

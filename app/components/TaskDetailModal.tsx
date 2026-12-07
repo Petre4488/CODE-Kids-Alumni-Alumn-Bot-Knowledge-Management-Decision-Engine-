@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { Person, Project, TaskItem } from '../lib/pmp-types';
 import { SubtaskList } from './task-detail/SubtaskList';
 import { TaskDraft, TaskPropertiesPanel, taskToDraft } from './task-detail/TaskPropertiesPanel';
+import { promoteTask } from '../lib/pmp-client';
 
 interface TaskDetailModalProps {
   task: TaskItem;
@@ -71,14 +72,7 @@ export function TaskDetailModal({
     if (saving) return;
     setSaving(true);
     try {
-      await fetch('/api/pmp', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          action: 'promote_task_to_project',
-          id: task.id,
-        }),
-      });
+      if (!(await promoteTask(task.id))) return;
       await onRefresh();
       onClose();
     } finally {

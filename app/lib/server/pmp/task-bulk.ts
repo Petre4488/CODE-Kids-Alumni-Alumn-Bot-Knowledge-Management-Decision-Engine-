@@ -4,6 +4,7 @@ import { NextResponse } from 'next/server';
 import { deleteOutlookEvent, syncTaskToOutlook } from '../../outlook-graph';
 import { normalizeDepartment, TaskItem } from '../../pmp-types';
 import { recalculateProjectProgress } from './progress';
+import { deleteProjectIfEmpty } from './rollback';
 import type { PmpHandler } from './types';
 
 export const executeAiPlan: PmpHandler = async (body, supabase) => {
@@ -173,7 +174,7 @@ export const batchUpdateTasks: PmpHandler = async (body, supabase) => {
       .in('id', ids);
     if (moveErr) {
       // nu lăsăm în urmă un proiect gol
-      await supabase.from('projects').delete().eq('id', newProj.id);
+      await deleteProjectIfEmpty(supabase, newProj.id);
       return NextResponse.json({ error: moveErr.message }, { status: 500 });
     }
     affectedProjectIds.add(newProj.id);

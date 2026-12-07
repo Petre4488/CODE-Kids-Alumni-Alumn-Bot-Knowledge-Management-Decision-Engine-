@@ -3,6 +3,7 @@
 import { NextResponse } from 'next/server';
 import { normalizeDepartment } from '../../pmp-types';
 import { recalculateProjectProgress } from './progress';
+import { deleteProjectIfEmpty } from './rollback';
 import type { PmpHandler } from './types';
 
 export const createProject: PmpHandler = async (body, supabase) => {
@@ -89,15 +90,24 @@ export const promoteTaskToProject: PmpHandler = async (body, supabase) => {
     );
   }
 
-  await supabase
+  const { error: moveErr } = await supabase
     .from('tasks')
     .update({ project_id: newProj.id })
     .eq('id', task.id);
+  if (moveErr) {
+    await deleteProjectIfEmpty(supabase, newProj.id);
+    return NextResponse.json({ error: moveErr.message }, { status: 500 });
+  }
 
-  await supabase
+  const { error: subsErr } = await supabase
     .from('tasks')
     .update({ project_id: newProj.id, parent_task_id: null })
     .eq('parent_task_id', task.id);
+  if (subsErr) {
+    await supabase.from('tasks').update({ project_id: task.project_id }).eq('id', task.id);
+    await deleteProjectIfEmpty(supabase, newProj.id);
+    return NextResponse.json({ error: subsErr.message }, { status: 500 });
+  }
 
   await recalculateProjectProgress(supabase, newProj.id);
   return NextResponse.json({ ok: true, project: newProj });

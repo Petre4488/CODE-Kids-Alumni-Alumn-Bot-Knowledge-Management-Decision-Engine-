@@ -11,9 +11,11 @@ async function upsertPeopleRecords(
   supabase: Db,
   formatted: ReturnType<typeof mapPeopleRows>
 ): Promise<{ inserted: number; updated: number }> {
-  const { data: existingData } = await supabase
+  const { data: existingData, error: readErr } = await supabase
     .from('people')
     .select('id, full_name, email, role');
+  // fără lista existentă, toate rândurile ar fi inserate ca duplicate
+  if (readErr) throw new Error(readErr.message);
 
   const existing = existingData || [];
   const byEmail = new Map<string, { id: string; role: string }>();
@@ -26,6 +28,7 @@ async function upsertPeopleRecords(
 
   const toInsert: typeof formatted = [];
   let updated = 0;
+  const updateErrors: string[] = [];
 
   for (const row of formatted) {
     const match =
@@ -36,7 +39,7 @@ async function upsertPeopleRecords(
       const preservedRole =
         match.role && match.role !== 'Membru Activ' ? match.role : row.role;
 
-      await supabase
+      const { error } = await supabase
         .from('people')
         .update({
           full_name: row.full_name,
@@ -49,7 +52,8 @@ async function upsertPeopleRecords(
           notes: row.notes,
         })
         .eq('id', match.id);
-      updated++;
+      if (error) updateErrors.push(error.message);
+      else updated++;
     } else {
       toInsert.push(row);
     }
@@ -58,6 +62,13 @@ async function upsertPeopleRecords(
   if (toInsert.length > 0) {
     const { error } = await supabase.from('people').insert(toInsert);
     if (error) throw new Error(error.message);
+  }
+
+  if (updateErrors.length > 0) {
+    throw new Error(
+      `Import incomplet: ${updateErrors.length} persoane nu au putut fi actualizate ` +
+        `(${updated} actualizate, ${toInsert.length} adăugate). Prima eroare: ${updateErrors[0]}`
+    );
   }
 
   return { inserted: toInsert.length, updated };
