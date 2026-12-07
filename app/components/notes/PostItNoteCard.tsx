@@ -2,6 +2,7 @@
 
 import type { NotesHub } from '../../hooks/useNotesHub';
 import type { PostItNote } from '../../lib/pmp-types';
+import { NoteProposals } from './NoteProposals';
 
 export function PostItNoteCard({ note: pi, hub }: { note: PostItNote; hub: NotesHub }) {
   const {
@@ -81,6 +82,8 @@ export function PostItNoteCard({ note: pi, hub }: { note: PostItNote; hub: Notes
           </div>
         </>
       )}
+
+      <NoteProposals noteId={pi.id} hub={hub} />
     </div>
   );
 }

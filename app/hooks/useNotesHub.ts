@@ -156,7 +156,11 @@ export function useNotesHub(reload: () => Promise<void>) {
       const data = await res.json();
       if (res.ok && Array.isArray(data.proposals)) {
         setNoteProposals((prev) => ({ ...prev, [noteId]: data.proposals }));
+      } else {
+        alert(`Nu am putut extrage acțiunile: ${data.error || 'răspuns neașteptat.'}`);
       }
+    } catch {
+      alert('Nu am putut extrage acțiunile: serverul nu răspunde.');
     } finally {
       setExtractingNoteId(null);
     }
@@ -165,12 +169,13 @@ export function useNotesHub(reload: () => Promise<void>) {
   async function applyExtractedProposal(prop: ExtractedActionProposal) {
     if (appliedProposalIds[prop.id]) return;
 
+    let res: Response;
     if (
       prop.kind === 'update_project_progress' &&
       prop.project_id &&
       prop.new_progress !== undefined
     ) {
-      await fetch('/api/pmp', {
+      res = await fetch('/api/pmp', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -180,7 +185,7 @@ export function useNotesHub(reload: () => Promise<void>) {
         }),
       });
     } else {
-      await fetch('/api/pmp', {
+      res = await fetch('/api/pmp', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -194,6 +199,12 @@ export function useNotesHub(reload: () => Promise<void>) {
           is_my_task: prop.is_my_task,
         }),
       });
+    }
+
+    if (!res.ok) {
+      const data: { error?: string } = await res.json().catch(() => ({}));
+      alert(`Acțiunea nu s-a aplicat: ${data.error || 'eroare de server.'}`);
+      return;
     }
 
     setAppliedProposalIds((prev) => ({ ...prev, [prop.id]: true }));

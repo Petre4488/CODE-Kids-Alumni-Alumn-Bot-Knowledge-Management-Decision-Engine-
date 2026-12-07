@@ -2,6 +2,7 @@
 
 import type { NotesHub } from '../../hooks/useNotesHub';
 import type { Project, ProjectNote } from '../../lib/pmp-types';
+import { NoteProposals } from './NoteProposals';
 
 interface ProjectNoteCardProps {
   note: ProjectNote;
@@ -110,6 +111,8 @@ export function ProjectNoteCard({ note: pn, parentProj, hub }: ProjectNoteCardPr
           </div>
         </>
       )}
+
+      <NoteProposals noteId={pn.id} hub={hub} />
     </div>
   );
 }
