@@ -16,6 +16,7 @@ import {
 import type { OutlookCalendarEvent } from '../lib/outlook-graph';
 import { exportGanttDocument } from '../lib/gantt-export/export';
 import type { GanttExportRange, GanttExportTheme } from '../lib/gantt-export/types';
+import { buildDepartmentSummary } from '../lib/summaries';
 import { AlumniSearchPicker } from './controls/AlumniSearchPicker';
 import { CalendarRangePicker } from './controls/CalendarRangePicker';
 
@@ -725,44 +726,7 @@ export function WorkspaceView({
   }
 
   function copyDepartmentSummary(deptKey: DepartmentKey) {
-    const meta = DEPARTMENTS[deptKey];
-    const coord = people.find(
-      (p) =>
-        p.department === deptKey &&
-        (p.role === 'Coordonator' || (deptKey === 'Board' && p.role === 'Lider'))
-    );
-    const deptProjects = projects.filter(
-      (p) => p.department === deptKey && p.status === 'active'
-    );
-    const deptTasks = tasks.filter(
-      (t) => t.department === deptKey && t.status !== 'done'
-    );
-    const avgProgress = deptProjects.length
-      ? Math.round(
-          deptProjects.reduce((acc, p) => acc + p.progress, 0) / deptProjects.length
-        )
-      : 0;
-
-    const lines = [
-      `📌 *Weekly Summary — ${meta.label}* (${new Date().toLocaleDateString('ro-RO')})`,
-      coord ? `👤 Coordonator: ${coord.full_name}` : null,
-      `📊 Progres mediu proiecte active: *${avgProgress}%*`,
-      '',
-      '*Proiecte:*',
-      ...(deptProjects.length
-        ? deptProjects.map((p) => `• ${p.title} — ${p.progress}%`)
-        : ['• Niciun proiect activ']),
-      '',
-      '*Task-uri deschise:*',
-      ...(deptTasks.length
-        ? deptTasks.map((t) => {
-            const assignee = t.assignee_id ? personMap.get(t.assignee_id)?.full_name : null;
-            return `• ${t.title}${assignee ? ` (@${assignee})` : ''}${t.deadline ? ` — ${t.deadline}` : ''}`;
-          })
-        : ['• Totul finalizat!']),
-    ].filter((l) => l !== null);
-
-    navigator.clipboard.writeText(lines.join('\n'));
+    navigator.clipboard.writeText(buildDepartmentSummary(deptKey, { people, projects, tasks }));
     setCopiedSummary(true);
     setTimeout(() => setCopiedSummary(false), 2000);
   }

@@ -9,7 +9,7 @@
   coboară prin props, împreună cu callback-uri de reîncărcare. Nu crea copii paralele ale ei.
 - Mutările CRM/PM merg prin `POST /api/pmp` cu `{ action: '...', ... }`.
 - **Organizare:** piesele unui feature stau în subfoldere (`controls/` = picker-e reutilizabile:
-  `AlumniSearchPicker`, `CalendarRangePicker`; `task-detail/` = piesele lui `TaskDetailModal`). Un fișier per componentă, sub ~400 de linii,
+  `AlumniSearchPicker`, `CalendarRangePicker`; `task-detail/` = piesele lui `TaskDetailModal`; `dashboard/` = panourile lui `DashboardView`). Un fișier per componentă, sub ~400 de linii,
   fără barrel files (`index.ts`). Helperii puri merg în `app/lib/` (ex. `people-utils.ts`).
 - **Stil:** Tailwind 4 (clase utilitare; globale în `app/globals.css`). Culori și etichete pentru
   departamente/priorități din `DEPARTMENTS` și `PRIORITY_META` (`lib/pmp-types.ts`), nu hardcodate.

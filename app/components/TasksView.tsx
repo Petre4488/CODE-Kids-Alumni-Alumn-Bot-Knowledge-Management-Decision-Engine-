@@ -10,6 +10,7 @@ import {
   Project,
   TaskItem,
 } from '../lib/pmp-types';
+import { buildVladAgenda } from '../lib/summaries';
 import { AlumniSearchPicker } from './controls/AlumniSearchPicker';
 import { CalendarRangePicker } from './controls/CalendarRangePicker';
 
@@ -350,20 +351,7 @@ export function TasksView({
   }
 
   function copyVladAgenda() {
-    const pmTasks = rootTasks.filter((t) => t.status !== 'done' && t.needs_pm_sync);
-    const lines = [
-      `💬 *Agendă Sync cu Vlad (PM)* — ${new Date().toLocaleDateString('ro-RO')}`,
-      '',
-      ...(pmTasks.length
-        ? pmTasks.map((t) => {
-            const proj = t.project_id ? projectMap.get(t.project_id)?.title : 'Ad-hoc';
-            return `• [${DEPARTMENTS[t.department]?.label}] ${t.title} (${proj}${
-              t.deadline ? ` · termen ${t.deadline}` : ''
-            })`;
-          })
-        : ['• Niciun punct marcat momentan.']),
-    ];
-    navigator.clipboard.writeText(lines.join('\n'));
+    navigator.clipboard.writeText(buildVladAgenda(rootTasks, projects));
     setCopiedAgenda(true);
     setTimeout(() => setCopiedAgenda(false), 2000);
   }
