@@ -1,91 +1,11 @@
-import { DEPARTMENTS, Person, Project, TaskItem } from './pmp-types';
+// Zonă: client-only (modul gantt-export) — randarea SVG a timeline-ului.
 
-export type GanttExportTheme = 'light' | 'dark';
-export type GanttExportRange = 'auto' | '6m' | '12m' | '18m';
+import { diffDays } from '../date-utils';
+import { esc, truncateText } from './text';
+import type { ExportMonth } from './timeline';
+import type { ExportRow, GanttExportTheme } from './types';
 
-export interface GanttExportOptions {
-  title: string;
-  subtitle?: string;
-  projects: Project[];
-  tasks: TaskItem[];
-  standaloneTasks: TaskItem[];
-  personMap: Map<string, Person>;
-  todayIso: string;
-  theme: GanttExportTheme;
-  range: GanttExportRange;
-  includeTasks: boolean;
-  format: 'pdf' | 'svg';
-}
-
-const MONTHS_SHORT = ['Ian', 'Feb', 'Mar', 'Apr', 'Mai', 'Iun', 'Iul', 'Aug', 'Sep', 'Oct', 'Noi', 'Dec'];
-
-const DEPT_HEX: Record<string, string> = {
-  Tehnic: '#0ea5e9',
-  Comunicare: '#ec4899',
-  Comunitati: '#10b981',
-  'Coordonare Judeteana': '#f97316',
-  Board: '#8b5cf6',
-};
-
-function esc(val: unknown): string {
-  return String(val ?? '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
-}
-
-function diffDays(a: string, b: string): number {
-  const [y1, m1, d1] = a.split('-').map(Number);
-  const [y2, m2, d2] = b.split('-').map(Number);
-  return Math.round((Date.UTC(y2, m2 - 1, d2) - Date.UTC(y1, m1 - 1, d1)) / 86400000);
-}
-
-function addMonthsFirstDay(baseYear: number, baseMonthZero: number, offset: number): string {
-  return new Date(Date.UTC(baseYear, baseMonthZero + offset, 1)).toISOString().slice(0, 10);
-}
-
-function monthLastDay(year: number, monthZero: number): string {
-  return new Date(Date.UTC(year, monthZero + 1, 0)).toISOString().slice(0, 10);
-}
-
-function truncateText(text: string, maxChars: number): string {
-  if (text.length <= maxChars) return text;
-  return `${text.slice(0, maxChars - 1)}…`;
-}
-
-interface ExportRow {
-  kind: 'section' | 'project' | 'task';
-  label: string;
-  subLabel?: string;
-  color: string;
-  isCoreTeam?: boolean;
-  progress?: number;
-  startIso?: string | null;
-  endIso?: string | null;
-  prepStartIso?: string | null;
-  overrunEndIso?: string | null;
-  isMilestone?: boolean;
-  isDone?: boolean;
-  milestones?: { title: string; date: string; approved: boolean }[];
-}
-
-export function exportGanttDocument(opts: GanttExportOptions) {
-  const {
-    title,
-    subtitle,
-    projects,
-    tasks,
-    standaloneTasks,
-    personMap,
-    todayIso,
-    theme,
-    range,
-    includeTasks,
-    format,
-  } = opts;
-
+export function getExportPalette(theme: GanttExportTheme) {
   const isLight = theme === 'light';
   const palette = isLight
     ? {
@@ -118,154 +38,26 @@ export function exportGanttDocument(opts: GanttExportOptions) {
         today: '#10b981',
         border: '#2e3342',
       };
+  return palette;
+}
 
-  // 1. Construim lista plată de rânduri
-  const rows: ExportRow[] = [];
-  const coreProjects = projects.filter((p) => p.is_core_team);
-  const alumniProjects = projects.filter((p) => !p.is_core_team);
+export type ExportPalette = ReturnType<typeof getExportPalette>;
 
-  const pushProjectGroup = (list: Project[], sectionTitle: string, isCoreSection: boolean) => {
-    if (list.length === 0) return;
-    rows.push({
-      kind: 'section',
-      label: `${sectionTitle} (${list.length})`,
-      color: isCoreSection ? '#d97706' : palette.muted,
-      isCoreTeam: isCoreSection,
-    });
-
-    for (const proj of list) {
-      const projTasks = tasks.filter((t) => t.project_id === proj.id && !t.parent_task_id);
-      const allProjTasks = tasks.filter((t) => t.project_id === proj.id);
-
-      let earliestTaskStart: string | null = null;
-      let latestTaskEnd: string | null = null;
-      for (const t of allProjTasks) {
-        const ts = t.start_date || t.deadline;
-        const te = t.deadline || ts;
-        if (ts && (!earliestTaskStart || ts < earliestTaskStart)) earliestTaskStart = ts;
-        if (te && (!latestTaskEnd || te > latestTaskEnd)) latestTaskEnd = te;
-      }
-
-      const pStart = proj.start_date || proj.deadline || earliestTaskStart;
-      const pEnd = proj.deadline || proj.start_date || latestTaskEnd;
-      const prepStart =
-        pStart && earliestTaskStart && earliestTaskStart < pStart ? earliestTaskStart : null;
-      const overrunEnd =
-        pEnd && latestTaskEnd && latestTaskEnd > pEnd ? latestTaskEnd : null;
-
-      const owner = proj.owner_id ? personMap.get(proj.owner_id)?.full_name : null;
-      const deptColor = proj.is_core_team
-        ? '#f59e0b'
-        : DEPT_HEX[proj.department] || '#64748b';
-
-      rows.push({
-        kind: 'project',
-        label: `${proj.is_core_team ? '✦ ' : ''}${proj.title}`,
-        subLabel: `${DEPARTMENTS[proj.department]?.label || proj.department}${
-          owner ? ` · ${owner.split(' ')[0]}` : ''
-        }`,
-        color: deptColor,
-        isCoreTeam: proj.is_core_team,
-        progress: proj.progress,
-        startIso: pStart,
-        endIso: pEnd,
-        prepStartIso: prepStart,
-        overrunEndIso: overrunEnd,
-        milestones: projTasks
-          .filter((t) => t.type === 'milestone' && t.deadline)
-          .map((m) => ({
-            title: m.title,
-            date: m.deadline!,
-            approved: Boolean(m.is_milestone_approved),
-          })),
-      });
-
-      if (includeTasks) {
-        for (const t of projTasks) {
-          const assignee = t.assignee_id ? personMap.get(t.assignee_id)?.full_name : null;
-          rows.push({
-            kind: 'task',
-            label: t.title,
-            subLabel: assignee ? assignee.split(' ')[0] : undefined,
-            color: deptColor,
-            startIso: t.start_date || t.deadline,
-            endIso: t.deadline || t.start_date,
-            isMilestone: t.type === 'milestone',
-            isDone: t.status === 'done',
-          });
-        }
-      }
-    }
-  };
-
-  pushProjectGroup(coreProjects, '✦ Core Team Projects', true);
-  pushProjectGroup(alumniProjects, '◎ Proiecte Departamente Alumni', false);
-
-  if (includeTasks && standaloneTasks.length > 0) {
-    rows.push({
-      kind: 'section',
-      label: `⚡ Task-uri Ad-hoc / Fără proiect (${standaloneTasks.length})`,
-      color: palette.muted,
-    });
-    for (const t of standaloneTasks) {
-      const assignee = t.assignee_id ? personMap.get(t.assignee_id)?.full_name : null;
-      rows.push({
-        kind: 'task',
-        label: t.title,
-        subLabel: assignee ? assignee.split(' ')[0] : undefined,
-        color: DEPT_HEX[t.department] || '#64748b',
-        startIso: t.start_date || t.deadline,
-        endIso: t.deadline || t.start_date,
-        isMilestone: t.type === 'milestone',
-        isDone: t.status === 'done',
-      });
-    }
-  }
-
-  // 2. Calculăm intervalul de luni afișat
-  const [baseY, baseM] = todayIso.split('-').map(Number);
-  let startMonthIso = addMonthsFirstDay(baseY, baseM - 1, -1);
-  let endMonthCount = 12;
-
-  if (range === '6m') {
-    endMonthCount = 6;
-  } else if (range === '12m') {
-    endMonthCount = 12;
-  } else if (range === '18m') {
-    endMonthCount = 18;
-  } else {
-    // Auto: acoperă toate proiectele & prep tasks, minim 10 luni din luna trecută
-    let minIso = startMonthIso;
-    let maxIso = addMonthsFirstDay(baseY, baseM - 1, 10);
-    for (const r of rows) {
-      const dates = [r.prepStartIso, r.startIso, r.endIso, r.overrunEndIso].filter(
-        (d): d is string => Boolean(d)
-      );
-      for (const d of dates) {
-        if (d < minIso) minIso = d;
-        if (d > maxIso) maxIso = d;
-      }
-    }
-    const [sy, sm] = minIso.split('-').map(Number);
-    const [ey, em] = maxIso.split('-').map(Number);
-    startMonthIso = addMonthsFirstDay(sy, sm - 1, 0);
-    endMonthCount = Math.min(36, Math.max(8, (ey - sy) * 12 + (em - sm) + 2));
-  }
-
-  const [sYear, sMonth] = startMonthIso.split('-').map(Number);
-  const months = Array.from({ length: endMonthCount }, (_, i) => {
-    const dt = new Date(Date.UTC(sYear, sMonth - 1 + i, 1));
-    const y = dt.getUTCFullYear();
-    const m = dt.getUTCMonth();
-    return {
-      year: y,
-      month: m,
-      label: MONTHS_SHORT[m],
-      startIso: dt.toISOString().slice(0, 10),
-      endIso: monthLastDay(y, m),
-    };
-  });
-
+export function renderGanttSvg({
+  title,
+  subtitle,
+  todayIso,
+  rows,
+  months,
+  palette,
+}: {
+  title: string;
+  subtitle?: string;
+  todayIso: string;
+  rows: ExportRow[];
+  months: ExportMonth[];
+  palette: ExportPalette;
+}): string {
   // 3. Dimensiuni geometrice SVG
   const leftW = 290;
   const colW = months.length > 16 ? 68 : 96;
@@ -537,93 +329,5 @@ export function exportGanttDocument(opts: GanttExportOptions) {
     ''
   )}</svg>`;
 
-  if (format === 'svg') {
-    const blob = new Blob([svgMarkup], { type: 'image/svg+xml;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `Timeline_CODEKids_${todayIso}.svg`;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    URL.revokeObjectURL(url);
-    return;
-  }
-
-  // PDF vectorial prin fereastră de print dedicată (Save as PDF curat, fără bug-uri oklch)
-  const printWin = window.open('', '_blank', 'width=1280,height=820');
-  if (!printWin) {
-    alert('Permite pop-up-urile în browser ca să se deschidă fereastra de export PDF.');
-    return;
-  }
-
-  printWin.document.open();
-  printWin.document.write(`<!DOCTYPE html>
-<html lang="ro">
-<head>
-  <meta charset="utf-8" />
-  <title>${esc(title)} — Timeline PDF</title>
-  <style>
-    @page { size: A3 landscape; margin: 8mm; }
-    * { box-sizing: border-box; }
-    html, body {
-      margin: 0;
-      padding: 0;
-      background: ${palette.bg};
-      color: ${palette.text};
-      font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-      -webkit-print-color-adjust: exact;
-      print-color-adjust: exact;
-    }
-    .toolbar {
-      position: sticky;
-      top: 0;
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      padding: 10px 18px;
-      background: #111318;
-      color: #f4f4f5;
-      border-bottom: 1px solid #27272a;
-      font-size: 13px;
-    }
-    .toolbar button {
-      background: #10b981;
-      color: #052e16;
-      border: 0;
-      border-radius: 8px;
-      padding: 7px 14px;
-      font-weight: 600;
-      cursor: pointer;
-    }
-    .sheet {
-      padding: 16px;
-      overflow-x: auto;
-    }
-    .sheet svg {
-      display: block;
-      width: 100%;
-      height: auto;
-      max-width: 100%;
-    }
-    @media print {
-      .toolbar { display: none !important; }
-      .sheet { padding: 0; overflow: visible; }
-    }
-  </style>
-</head>
-<body>
-  <div class="toolbar">
-    <span>📄 <strong>${esc(title)}</strong> — Alege „Save as PDF” &amp; Landscape în dialogul de print</span>
-    <button onclick="window.print()">🖨️ Salvează PDF</button>
-  </div>
-  <div class="sheet">${svgMarkup}</div>
-  <script>
-    window.addEventListener('load', () => {
-      setTimeout(() => window.print(), 250);
-    });
-  </script>
-</body>
-</html>`);
-  printWin.document.close();
+  return svgMarkup;
 }

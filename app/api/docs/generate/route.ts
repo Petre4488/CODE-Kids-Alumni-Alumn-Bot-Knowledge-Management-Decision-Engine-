@@ -3,7 +3,7 @@ import { createClient } from '@supabase/supabase-js';
 import PizZip from 'pizzip';
 import Docxtemplater from 'docxtemplater';
 import ExcelJS from 'exceljs';
-import { buildStyledDocxFromTemplate } from '../../../lib/docx-builder';
+import { buildStyledDocxFromTemplate } from '../../../lib/server/docx/builder';
 
 const BUCKET = 'doc-templates';
 

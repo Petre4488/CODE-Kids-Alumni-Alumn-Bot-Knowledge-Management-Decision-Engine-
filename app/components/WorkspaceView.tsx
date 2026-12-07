@@ -14,12 +14,10 @@ import {
   TaskItem,
 } from '../lib/pmp-types';
 import type { OutlookCalendarEvent } from '../lib/outlook-graph';
-import {
-  exportGanttDocument,
-  GanttExportRange,
-  GanttExportTheme,
-} from '../lib/gantt-export';
-import { AlumniSearchPicker, CalendarRangePicker } from './SmartControls';
+import { exportGanttDocument } from '../lib/gantt-export/export';
+import type { GanttExportRange, GanttExportTheme } from '../lib/gantt-export/types';
+import { AlumniSearchPicker } from './controls/AlumniSearchPicker';
+import { CalendarRangePicker } from './controls/CalendarRangePicker';
 
 type WorkspaceMode = 'gantt' | 'kanban' | 'calendar' | 'database';
 type ZoomScale = 'day' | 'week' | 'month' | 'year';

@@ -9,7 +9,7 @@ import {
   Project,
   TaskItem,
 } from '../lib/pmp-types';
-import { CalendarRangePicker } from './SmartControls';
+import { CalendarRangePicker } from './controls/CalendarRangePicker';
 
 interface DashboardViewProps {
   people: Person[];

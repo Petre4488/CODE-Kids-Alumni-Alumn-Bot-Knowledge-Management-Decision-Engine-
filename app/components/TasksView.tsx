@@ -10,7 +10,8 @@ import {
   Project,
   TaskItem,
 } from '../lib/pmp-types';
-import { AlumniSearchPicker, CalendarRangePicker } from './SmartControls';
+import { AlumniSearchPicker } from './controls/AlumniSearchPicker';
+import { CalendarRangePicker } from './controls/CalendarRangePicker';
 
 interface TasksViewProps {
   people: Person[];
