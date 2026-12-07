@@ -1,17 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { AzureOpenAI } from 'openai';
-import { createClient } from '@supabase/supabase-js';
-
-const supabase = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL!,
-  process.env.SUPABASE_SECRET_KEY!
-);
-
-const azure = new AzureOpenAI({
-  endpoint: process.env.AZURE_OPENAI_ENDPOINT!,
-  apiKey: process.env.AZURE_OPENAI_API_KEY!,
-  apiVersion: '2025-04-01-preview',
-});
+import { resolveModelConfig } from '../../../lib/model-router';
+import { getAzureClient, getSupabase } from '../../../lib/server/clients';
+import { estimateCostUsd, logChatUsage } from '../../../lib/server/usage';
 
 export interface ExtractedActionProposal {
   id: string;
@@ -38,6 +28,11 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Notița este goală.' }, { status: 400 });
     }
 
+    const supabase = getSupabase();
+    const azure = getAzureClient();
+    // extragerea rulează mereu pe modelul rapid (FinOps)
+    const modelConfig = resolveModelConfig('rapid');
+
     const [peopleRes, projectsRes] = await Promise.all([
       supabase.from('people').select('id, full_name, role, department'),
       supabase.from('projects').select('id, title, department, progress'),
@@ -56,7 +51,7 @@ export async function POST(req: NextRequest) {
       .join('\n');
 
     const completion = await azure.chat.completions.create({
-      model: process.env.AZURE_CHAT_DEPLOYMENT!,
+      model: modelConfig.deployment,
       response_format: { type: 'json_object' },
       messages: [
         {
@@ -104,6 +99,25 @@ Conținut:
 ${noteText}`,
         },
       ],
+    });
+
+    const promptTokens = completion.usage?.prompt_tokens ?? 0;
+    const completionTokens = completion.usage?.completion_tokens ?? 0;
+    // doar titlul notiței ajunge în jurnal, nu conținutul (poate avea date personale)
+    await logChatUsage({
+      question: `[EXTRAGERE ACȚIUNI] ${noteTitle || 'Notiță'}`.slice(0, 200),
+      used_web: false,
+      embedding_tokens: 0,
+      prompt_tokens: promptTokens,
+      completion_tokens: completionTokens,
+      total_tokens: completion.usage?.total_tokens ?? promptTokens + completionTokens,
+      estimated_cost_usd: estimateCostUsd({
+        embeddingTokens: 0,
+        promptTokens,
+        completionTokens,
+        inputRatePerMillion: modelConfig.inputRatePerMillion,
+        outputRatePerMillion: modelConfig.outputRatePerMillion,
+      }),
     });
 
     const raw = completion.choices[0].message.content || '{"proposals":[]}';
