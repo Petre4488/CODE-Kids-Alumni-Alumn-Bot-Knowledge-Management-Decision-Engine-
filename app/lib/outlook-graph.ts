@@ -8,7 +8,8 @@ const supabase = createClient(
 
 const GRAPH_BASE = 'https://graph.microsoft.com/v1.0';
 const AUTH_BASE = 'https://login.microsoftonline.com/common/oauth2/v2.0';
-const SCOPES = 'openid profile email offline_access User.Read Calendars.ReadWrite';
+const BASE_SCOPES = 'openid profile email offline_access User.Read Calendars.ReadWrite';
+const SCOPES = `${BASE_SCOPES} Mail.Read Mail.Send`;
 
 export interface OutlookCalendarEvent {
   id: string;
@@ -21,6 +22,11 @@ export interface OutlookCalendarEvent {
   onlineMeetingUrl?: string;
   attendees?: string[];
   isAppSyncedTask?: boolean;
+  isOrganizer: boolean;
+  isRecurring: boolean;
+  /** „free” nu ocupă timpul */
+  showAs: string;
+  isCancelled: boolean;
 }
 
 export function getOutlookAuthUrl(): string {
@@ -90,22 +96,25 @@ export async function getValidOutlookToken(): Promise<string | null> {
     return row.access_token;
   }
 
-  const params = new URLSearchParams({
-    client_id: process.env.MICROSOFT_CLIENT_ID!,
-    client_secret: process.env.MICROSOFT_CLIENT_SECRET!,
-    grant_type: 'refresh_token',
-    refresh_token: row.refresh_token,
-    scope: SCOPES,
-  });
+  const requestRefresh = async (scope: string) => {
+    const res = await fetch(`${AUTH_BASE}/token`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        client_id: process.env.MICROSOFT_CLIENT_ID!,
+        client_secret: process.env.MICROSOFT_CLIENT_SECRET!,
+        grant_type: 'refresh_token',
+        refresh_token: row.refresh_token,
+        scope,
+      }).toString(),
+    });
+    const data = await res.json();
+    return res.ok && data.access_token ? data : null;
+  };
 
-  const res = await fetch(`${AUTH_BASE}/token`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: params.toString(),
-  });
-
-  const refreshed = await res.json();
-  if (!res.ok || !refreshed.access_token) {
+  // O conectare veche, fără permisiuni de mail, trebuie să păstreze calendarul funcțional
+  const refreshed = (await requestRefresh(SCOPES)) ?? (await requestRefresh(BASE_SCOPES));
+  if (!refreshed) {
     return null;
   }
 
@@ -137,23 +146,34 @@ export async function fetchOutlookEvents(
     `${startIso}T00:00:00`
   )}&endDateTime=${encodeURIComponent(`${endIso}T23:59:59`)}&$top=100&$orderby=start/dateTime`;
 
-  const res = await fetch(url, {
-    headers: {
-      Authorization: `Bearer ${token}`,
-      Prefer: 'outlook.timezone="Europe/Bucharest"',
-    },
-  });
+  const items: Record<string, unknown>[] = [];
+  let nextUrl: string | undefined = url;
+  for (let page = 0; nextUrl && page < 5; page++) {
+    const res: Response = await fetch(nextUrl, {
+      headers: {
+        Authorization: `Bearer ${token}`,
+        Prefer: 'outlook.timezone="Europe/Bucharest"',
+      },
+    });
+    // O citire eșuată nu trebuie să arate ca un calendar gol („ești liber”)
+    if (!res.ok) throw new Error(await readGraphError(res));
+    const data = await res.json();
+    if (Array.isArray(data.value)) items.push(...data.value);
+    nextUrl = data['@odata.nextLink'];
+  }
 
-  if (!res.ok) return [];
-  const data = await res.json();
-  const items = Array.isArray(data.value) ? data.value : [];
+  // Task-urile sincronizate se recunosc după ID, nu după categorie: o au și meet-urile din aplicație
+  const { data: taskRows } = await supabase
+    .from('tasks')
+    .select('outlook_event_id')
+    .not('outlook_event_id', 'is', null);
+  const taskEventIds = new Set((taskRows || []).map((t) => String(t.outlook_event_id)));
 
   return items.map((ev: Record<string, unknown>) => {
     const startObj = (ev.start as { dateTime?: string }) || {};
     const endObj = (ev.end as { dateTime?: string }) || {};
     const locObj = (ev.location as { displayName?: string }) || {};
     const onlineObj = (ev.onlineMeeting as { joinUrl?: string }) || {};
-    const categories = Array.isArray(ev.categories) ? (ev.categories as string[]) : [];
     const attendeesRaw = Array.isArray(ev.attendees)
       ? (ev.attendees as { emailAddress?: { address?: string; name?: string } }[])
       : [];
@@ -170,9 +190,19 @@ export async function fetchOutlookEvents(
       attendees: attendeesRaw
         .map((a) => a.emailAddress?.address || a.emailAddress?.name || '')
         .filter(Boolean),
-      isAppSyncedTask: categories.includes('AlumniCommandCenter'),
+      isAppSyncedTask: taskEventIds.has(String(ev.id)),
+      isOrganizer: ev.isOrganizer !== false,
+      isRecurring: Boolean(ev.seriesMasterId),
+      showAs: String(ev.showAs || 'busy'),
+      isCancelled: Boolean(ev.isCancelled),
     };
   });
+}
+
+/** Mesajul de eroare de la Microsoft; unele răspunsuri (ex. 401) vin fără body. */
+export async function readGraphError(res: Response): Promise<string> {
+  const data = await res.json().catch(() => null);
+  return data?.error?.message || `Microsoft a refuzat cererea (HTTP ${res.status}).`;
 }
 
 export async function createOutlookMeeting(params: {
@@ -236,10 +266,10 @@ export async function createOutlookMeeting(params: {
     });
   }
 
-  const data = await res.json();
   if (!res.ok) {
-    throw new Error(data.error?.message || 'Eroare la crearea evenimentului în Outlook.');
+    throw new Error(await readGraphError(res));
   }
+  const data = await res.json();
 
   return {
     id: data.id as string,
@@ -248,13 +278,15 @@ export async function createOutlookMeeting(params: {
   };
 }
 
-export async function syncTaskToOutlook(task: TaskItem): Promise<void> {
+export type TaskSyncResult = { ok: true } | { ok: false; error: string };
+
+export async function syncTaskToOutlook(task: TaskItem): Promise<TaskSyncResult> {
   try {
     const token = await getValidOutlookToken();
-    if (!token) return;
+    if (!token) return { ok: false, error: 'Outlook Calendar nu este conectat.' };
 
     const targetDate = task.deadline || task.start_date;
-    if (!targetDate) return;
+    if (!targetDate) return { ok: false, error: 'Task-ul nu are dată.' };
 
     const prefix =
       task.type === 'milestone'
@@ -282,37 +314,48 @@ export async function syncTaskToOutlook(task: TaskItem): Promise<void> {
       categories: ['AlumniCommandCenter'],
     };
 
+    const headers = {
+      Authorization: `Bearer ${token}`,
+      'Content-Type': 'application/json',
+    };
+
     if (task.outlook_event_id) {
-      await fetch(`${GRAPH_BASE}/me/events/${task.outlook_event_id}`, {
+      const patchRes = await fetch(`${GRAPH_BASE}/me/events/${task.outlook_event_id}`, {
         method: 'PATCH',
-        headers: {
-          Authorization: `Bearer ${token}`,
-          'Content-Type': 'application/json',
-        },
+        headers,
         body: JSON.stringify(eventPayload),
       });
-    } else {
-      const createRes = await fetch(`${GRAPH_BASE}/me/events`, {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${token}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify(eventPayload),
-      });
-      if (createRes.ok) {
-        const created = await createRes.json();
-        if (created.id) {
-          await supabase
-            .from('tasks')
-            .update({ outlook_event_id: created.id })
-            .eq('id', task.id);
-        }
-      }
+      if (patchRes.ok) return { ok: true };
+      // 404 = evenimentul a fost șters manual din Outlook → îl recreăm mai jos
+      if (patchRes.status !== 404) return failSync(await readGraphError(patchRes));
     }
-  } catch (err) {
-    console.error('syncTaskToOutlook error:', err);
+
+    const createRes = await fetch(`${GRAPH_BASE}/me/events`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(eventPayload),
+    });
+    if (!createRes.ok) return failSync(await readGraphError(createRes));
+
+    const created = await createRes.json();
+    const { error } = await supabase
+      .from('tasks')
+      .update({ outlook_event_id: created.id })
+      .eq('id', task.id);
+    if (error) {
+      // fără ID salvat, următoarea sincronizare ar dubla evenimentul
+      await deleteOutlookEvent(created.id);
+      return failSync(error.message);
+    }
+    return { ok: true };
+  } catch (err: unknown) {
+    return failSync(err instanceof Error ? err.message : 'Eroare la sincronizarea cu Outlook.');
   }
+}
+
+function failSync(error: string): TaskSyncResult {
+  console.error('syncTaskToOutlook error:', error);
+  return { ok: false, error };
 }
 
 export async function deleteOutlookEvent(outlookEventId?: string | null): Promise<void> {

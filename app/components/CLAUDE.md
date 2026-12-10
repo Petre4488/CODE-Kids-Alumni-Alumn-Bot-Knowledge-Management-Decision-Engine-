@@ -13,7 +13,7 @@
   `postPmp(action, payload)` din `lib/pmp-client.ts` (acțiune nouă → adaugă-o în `PmpAction` din `lib/pmp-types.ts`).
 - **Organizare:** piesele unui feature stau în subfoldere (`controls/` = picker-e reutilizabile:
   `AlumniSearchPicker`, `CalendarRangePicker`; `task-detail/` = piesele lui `TaskDetailModal`; `dashboard/` = panourile lui `DashboardView`; `tasks/` = piesele lui `TasksView`; `shell/` = sidebar și drawer-ul AI; `crm/`, `notes/` = tab-urile respective; `workspace/` = piesele lui `WorkspaceView`,
-  cu `gantt/` și `drawer/`; calculele de timeline în `workspace/timeline-math.ts`; `alumnbot/` = piesele
+  cu `gantt/`, `drawer/` și `export/` (dialogul de export Gantt); calculele de timeline în `workspace/timeline-math.ts`; `alumnbot/` = piesele
   chat-ului (`MessageBubble` + cardurile, `DecisionSessionPanel`, `ChatComposer`, `PromptStudioModal`), cu tipurile în
   `alumnbot/types.ts`). Un fișier per componentă, sub ~400 de linii,
   fără barrel files (`index.ts`). Helperii puri merg în `app/lib/` (ex. `people-utils.ts`).
@@ -33,4 +33,6 @@
 - `StatsChart.tsx` — Recharts; consumă blocurile JSON ```chart emise de AI.
 - Blocurile ```mermaid și ```chart au un contract fix cu `lib/system-prompt.ts` — dacă schimbi
   parsarea aici, actualizează și promptul (și invers).
-- Exportul Gantt/PDF folosește `lib/gantt-export/export.ts` (client-only, deschide fereastră nouă).
+- Exportul Gantt: `workspace/export/GanttExportDialog.tsx` alege interval, departamente, proiecte și task-uri, apoi apelează
+  `lib/gantt-export/export.ts` (client-only), care descarcă direct un PDF vectorial (jsPDF + svg2pdf.js, încărcate dinamic,
+  font Inter din `public/fonts/`) sau un SVG. Nu adăuga fișiere numite `layout.ts` sub `app/` (Next le tratează ca layout de rută).

@@ -11,7 +11,6 @@ import {
   ResourceItem,
   TaskItem,
 } from './pmp-types';
-import { fetchOutlookEvents } from './outlook-graph';
 
 const supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -261,21 +260,6 @@ export async function buildLiveCrmContext(filterDepartment?: string | null): Pro
       ? postItNotes.map((pi) => `- ${pi.content}`).join('\n')
       : '';
 
-    const in14DaysStr = new Date(Date.now() + 14 * 86400000).toISOString().slice(0, 10);
-    const outlookEvents = await fetchOutlookEvents(todayStr, in14DaysStr);
-    const nonTaskOutlook = outlookEvents.filter((e) => !e.isAppSyncedTask);
-
-    const outlookBlock = nonTaskOutlook.length
-      ? nonTaskOutlook
-          .map(
-            (e) =>
-              `- ${e.start} -> ${e.end} | ${e.subject}${
-                e.location ? ` (${e.location})` : ''
-              }`
-          )
-          .join('\n')
-      : 'Niciun eveniment extern în Outlook în următoarele 14 zile (sau Outlook neconectat).';
-
     return `
 
 === LIVE CRM & PMP DATABASE (DATA CURENTĂ: ${todayStr}) ===
@@ -293,10 +277,7 @@ ${tasksBlock}
 --- BAZA DE DATE OAMENI (ALUMNI & BOARD) ---
 ${peopleBlock}${notesBlock ? `\n\n--- NOTIȚE GENERALE (MEMORIE AI) ---\n${notesBlock}` : ''}${
       postItsBlock ? `\n\n--- POST-IT RAPIDE PETRE ---\n${postItsBlock}` : ''
-    }
-
---- OUTLOOK CALENDAR LIVE (URMĂTOARELE 14 ZILE - FUS ORAR BUCUREȘTI) ---
-${outlookBlock}`;
+    }`;
   } catch (err) {
     console.error('buildLiveCrmContext error:', err);
     return '';

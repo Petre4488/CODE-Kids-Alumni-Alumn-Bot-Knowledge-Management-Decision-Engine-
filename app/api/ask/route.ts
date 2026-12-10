@@ -5,6 +5,9 @@ import {
   resolveModelConfig,
   shouldAutoEscalateToAnalytic,
 } from '../../lib/model-router';
+import { detectOutlookIntent } from '../../lib/chat-intent';
+import { extractMailProposal } from '../../lib/mail-proposal';
+import { extractMeetingProposal } from '../../lib/meeting-proposal';
 import { buildAskContext } from '../../lib/server/ask-context';
 import {
   anchorFollowUp,
@@ -51,10 +54,17 @@ export async function POST(req: NextRequest) {
       matched,
       matchedNotes,
       liveCrmContext,
+      calendarEvents,
+      mailRefs,
       projectsList,
       peopleList,
       templatesList,
-    } = await retrieveContext(supabase, { embedding, queryText: ragQuery, department });
+    } = await retrieveContext(supabase, {
+      embedding,
+      queryText: ragQuery,
+      department,
+      outlook: detectOutlookIntent(question, history),
+    });
 
     if (docsError) {
       console.error('Supabase RPC error:', docsError);
@@ -109,7 +119,15 @@ export async function POST(req: NextRequest) {
       peopleList,
       department
     );
-    const { cleanAnswer, docExport } = extractDocExport(answerNoPlan, templatesList);
+    const { cleanAnswer: answerNoMeeting, meetingProposal } = extractMeetingProposal(
+      answerNoPlan,
+      calendarEvents
+    );
+    const { cleanAnswer: answerNoMail, mailProposal } = extractMailProposal(
+      answerNoMeeting,
+      mailRefs
+    );
+    const { cleanAnswer, docExport } = extractDocExport(answerNoMail, templatesList);
 
     const totalTokens = embeddingTokens + promptTokens + completionTokens;
     const estimatedCostUsd = estimateCostUsd({
@@ -135,6 +153,8 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({
       answer: cleanAnswer || 'Fără răspuns.',
       actionPlan,
+      meetingProposal,
+      mailProposal,
       docExport,
       sources: uniqueSources,
       notesUsed: matchedNotes.map((n) => ({

@@ -1,6 +1,6 @@
 // Tipurile chat-ului Alumn-Bot: mesaje, sesiuni salvate, sesiuni de decizie, template-uri de prompt.
 
-import type { AiActionPlan, AiDocExport } from '../../lib/ai-types';
+import type { AiActionPlan, AiDocExport, AiMailProposal, AiMeetingProposal } from '../../lib/ai-types';
 import type { ResearchCache, SourceDoc, UsedNote, WebSource } from '../../lib/decision-types';
 import type { ThinkingMode } from '../../lib/model-router';
 
@@ -27,6 +27,9 @@ export interface Message {
   docExport?: AiDocExport | null;
   planApproved?: boolean;
   planResultText?: string;
+  meetingProposal?: AiMeetingProposal | null;
+  mailProposal?: AiMailProposal | null;
+  meetingResult?: { webLink?: string; joinUrl?: string; sent: AiMeetingProposal };
   questionAsked?: string;
   usedWeb?: boolean;
   sources?: SourceDoc[];

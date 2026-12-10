@@ -22,12 +22,21 @@ export function useOutlookSync(reload: () => Promise<void>) {
     if (syncingOutlook) return;
     setSyncingOutlook(true);
     try {
-      await fetch('/api/outlook/events', {
+      const res = await fetch('/api/outlook/events', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'sync_all_tasks' }),
       });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Sincronizarea a eșuat.');
       await reload();
+      alert(
+        data.failed > 0
+          ? `Outlook: ${data.synced} task-uri trimise, ${data.failed} eșuate.\n${data.firstError}`
+          : `Outlook: ${data.synced} task-uri trimise în calendar.`
+      );
+    } catch (err: unknown) {
+      alert(err instanceof Error ? err.message : 'Sincronizarea a eșuat.');
     } finally {
       setSyncingOutlook(false);
     }

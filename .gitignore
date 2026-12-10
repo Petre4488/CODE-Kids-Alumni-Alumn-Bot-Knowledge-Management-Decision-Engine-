@@ -5,3 +5,4 @@ node_modules
 .next
 .env*
 client_docs/
+tsconfig.tsbuildinfo

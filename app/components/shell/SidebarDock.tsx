@@ -26,6 +26,7 @@ export function SidebarDock({
   return (
     <>
       {outlookConnected ? (
+        <div className="flex items-center gap-1">
         <button
           type="button"
           disabled={syncingOutlook}
@@ -33,10 +34,20 @@ export function SidebarDock({
           className="flex w-full items-center justify-between rounded-xl px-2.5 py-1.5 text-[11px] text-sky-300 transition hover:bg-white/[0.04]"
         >
           <span>
-            {syncingOutlook ? '⏳ Sincronizez...' : '📅 Outlook Synced'}
+            {syncingOutlook ? '⏳ Sincronizez...' : '📅 Outlook conectat · Sincronizează'}
           </span>
           <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
         </button>
+        <button
+          type="button"
+          onClick={openOutlookPopup}
+          title="Reconectează Outlook (pentru permisiuni noi)"
+          aria-label="Reconectează Outlook"
+          className="rounded-xl px-2 py-1.5 text-xs text-zinc-400 transition hover:bg-white/[0.04] hover:text-zinc-200"
+        >
+          ↻
+        </button>
+        </div>
       ) : (
         <button
           type="button"

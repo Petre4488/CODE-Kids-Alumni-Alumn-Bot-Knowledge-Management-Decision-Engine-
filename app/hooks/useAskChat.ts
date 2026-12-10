@@ -104,6 +104,8 @@ export function useAskChat(core: ChatCore, decision: DecisionEngine) {
         noteProposal: extracted,
         actionPlan: data.actionPlan || null,
         docExport: data.docExport || null,
+        meetingProposal: data.meetingProposal || null,
+        mailProposal: data.mailProposal || null,
         questionAsked: cleanPrompt,
         usedWeb: triggerWeb,
         sources: data.sources,

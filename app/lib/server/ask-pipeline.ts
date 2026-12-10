@@ -4,6 +4,8 @@ import type { AzureOpenAI } from 'openai';
 import { buildLiveCrmContext } from '../live-crm-context';
 import { resolveModelConfig, stripThinkingBlock, type ResolvedModelConfig } from '../model-router';
 import type { PersonRef, ProjectRef, TemplateRef } from './ask-context';
+import { loadCalendarSnapshot, SKIPPED_CALENDAR } from './calendar-context';
+import { loadMailSnapshot, SKIPPED_MAIL } from './outlook-mail';
 import { buildSystemPrompt, ESCALATION_GUARD_INSTRUCTION } from './ask-prompt';
 import type { getSupabase } from './clients';
 import { searchKnowledge } from './rag';
@@ -42,11 +44,18 @@ export function anchorFollowUp(question: string, history: ChatMessage[]): string
 /** Hybrid search în documente + Notes + Live CRM + ID-uri + șabloane, în paralel. */
 export async function retrieveContext(
   supabase: ReturnType<typeof getSupabase>,
-  params: { embedding: number[]; queryText: string; department: string | null }
+  params: {
+    embedding: number[];
+    queryText: string;
+    department: string | null;
+    outlook: { calendar: boolean; mail: boolean };
+  }
 ) {
-  const [knowledge, liveCrmContext, projectsRes, peopleRes, templatesRes] = await Promise.all([
+  const [knowledge, crmContext, calendar, inbox, projectsRes, peopleRes, templatesRes] = await Promise.all([
     searchKnowledge(supabase, { ...params, docCount: 6, noteCount: 3 }),
     buildLiveCrmContext(params.department),
+    params.outlook.calendar ? loadCalendarSnapshot() : SKIPPED_CALENDAR,
+    params.outlook.mail ? loadMailSnapshot() : SKIPPED_MAIL,
     supabase.from('projects').select('id, title, department, is_core_team'),
     supabase.from('people').select('id, full_name, role, department'),
     supabase.from('doc_templates').select('id, name, file_type, category'),
@@ -54,7 +63,9 @@ export async function retrieveContext(
 
   return {
     ...knowledge,
-    liveCrmContext,
+    liveCrmContext: crmContext + calendar.block + inbox.block,
+    mailRefs: inbox.mails,
+    calendarEvents: calendar.events,
     projectsList: (projectsRes.data || []) as ProjectRef[],
     peopleList: (peopleRes.data || []) as PersonRef[],
     templatesList: (templatesRes.data || []) as TemplateRef[],

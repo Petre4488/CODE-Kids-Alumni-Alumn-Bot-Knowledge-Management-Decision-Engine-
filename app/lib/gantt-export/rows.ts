@@ -34,7 +34,8 @@ export function buildExportRows({
     if (list.length === 0) return;
     rows.push({
       kind: 'section',
-      label: `${sectionTitle} (${list.length})`,
+      label: sectionTitle,
+      count: list.length,
       color: isCoreSection ? '#d97706' : mutedColor,
       isCoreTeam: isCoreSection,
     });
@@ -110,7 +111,8 @@ export function buildExportRows({
   if (includeTasks && standaloneTasks.length > 0) {
     rows.push({
       kind: 'section',
-      label: `⚡ Task-uri Ad-hoc / Fără proiect (${standaloneTasks.length})`,
+      label: '⚡ Task-uri Ad-hoc / Fără proiect',
+      count: standaloneTasks.length,
       color: mutedColor,
     });
     for (const t of standaloneTasks) {

@@ -129,6 +129,8 @@ export function WorkspaceHeader({
             setShowLoadHeatmap={setShowLoadHeatmap}
             options={exportOptions}
             filters={filters}
+            projects={projects}
+            tasks={tasks}
             personMap={personMap}
             todayIso={todayIso}
             selectedDepartment={selectedDepartment}

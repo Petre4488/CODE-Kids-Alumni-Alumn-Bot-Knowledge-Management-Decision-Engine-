@@ -12,6 +12,7 @@ import { useDocExports } from '../hooks/useDocExports';
 import { useCustomTemplates } from '../hooks/useCustomTemplates';
 import { useDecisionEngine } from '../hooks/useDecisionEngine';
 import { useAskChat } from '../hooks/useAskChat';
+import { useMeetingProposals } from '../hooks/useMeetingProposals';
 import { SessionSidebar } from './alumnbot/SessionSidebar';
 import { ChatHeader } from './alumnbot/ChatHeader';
 import { ChatEmptyState } from './alumnbot/ChatEmptyState';
@@ -45,6 +46,7 @@ export function AlumnBotView({
   const sessions = useChatSessions(core, compactDrawer);
   const notes = useChatNotes(core);
   const plans = useActionPlans(core, onDataMutated);
+  const meetings = useMeetingProposals(core, onDataMutated);
   const docs = useDocExports();
   const studio = useCustomTemplates(core);
   const decision = useDecisionEngine(core);
@@ -156,6 +158,7 @@ export function AlumnBotView({
                   plans={plans}
                   docs={docs}
                   ask={ask}
+                  meetings={meetings}
                 />
               ))
             )}

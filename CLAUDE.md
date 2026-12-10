@@ -24,6 +24,7 @@ npm run lint                     # ESLint (next core-web-vitals + typescript)
 npm run typecheck                # tsc --noEmit
 npx tsx scripts/ask-test.ts      # test rapid RAG din CLI
 npx tsx scripts/ingest-local.ts  # re-indexare clean_docs/ în Supabase (doar la cerere explicită!)
+npx tsx scripts/import-pmp-csv.ts <fisier.csv> [--apply] [--replace]  # import proiecte/task-uri (dry-run implicit)
 ```
 Nu există suită de teste. **„Gata”** = `npm run typecheck`, `npm run lint` și `npm run build` trec,
 plus verificare manuală în `npm run dev` pentru schimbările de UI.

@@ -1,4 +1,4 @@
-// Zonă: shared — forma propunerilor AI (plan de task-uri, export de document), folosită de rută și UI.
+// Zonă: shared — forma propunerilor AI (plan de task-uri, meet, export de document), folosită de rută și UI.
 
 import type { DepartmentKey, PriorityKey } from './pmp-types';
 
@@ -37,6 +37,49 @@ export interface AiActionPlan {
   summary: string;
   project: AiProposedProject;
   tasks: AiProposedTask[];
+}
+
+/** Un eveniment existent din Outlook, cu referința scurtă (E1, E2…) pe care o vede modelul. */
+export interface CalendarEventRef {
+  ref: string;
+  eventId: string;
+  title: string;
+  start: string;
+  end: string;
+  attendees: string[];
+  isAllDay: boolean;
+  isOrganizer: boolean;
+  isRecurring: boolean;
+}
+
+export interface AiMeetingProposal {
+  action: 'create' | 'update' | 'delete';
+  /** Evenimentul existent, pentru update / delete */
+  original?: CalendarEventRef;
+  title: string;
+  /** Ora României, format YYYY-MM-DDTHH:mm */
+  start: string;
+  end: string;
+  attendees: string[];
+  description: string;
+  isOnlineMeeting: boolean;
+}
+
+/** Un mail din inbox, cu referința scurtă (M1, M2…) pe care o vede modelul. */
+export interface MailRef {
+  ref: string;
+  messageId: string;
+  from: string;
+  subject: string;
+}
+
+export interface AiMailProposal {
+  to: string[];
+  cc: string[];
+  subject: string;
+  body: string;
+  /** Setat când e răspuns la un mail primit */
+  replyTo?: MailRef;
 }
 
 export interface AiDocExport {

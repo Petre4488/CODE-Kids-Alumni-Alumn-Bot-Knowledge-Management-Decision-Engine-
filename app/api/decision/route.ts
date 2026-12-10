@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import type { IterationHistoryItem, ResearchCache } from '../../lib/decision-types';
 import { buildLiveCrmContext } from '../../lib/live-crm-context';
+import { loadCalendarSnapshot, SKIPPED_CALENDAR } from '../../lib/server/calendar-context';
+import { detectOutlookIntent } from '../../lib/chat-intent';
 import { ThinkingMode, resolveModelConfig, stripThinkingBlock } from '../../lib/model-router';
 import { getAzureClient, getSupabase } from '../../lib/server/clients';
 import { buildDecisionMessages } from '../../lib/server/decision-prompt';
@@ -89,7 +91,11 @@ export async function POST(req: NextRequest) {
       researchCache = buildResearchCache(matched, matchedNotes, webResults);
     }
 
-    const liveCrmContext = await buildLiveCrmContext(department);
+    const [crmContext, calendar] = await Promise.all([
+      buildLiveCrmContext(department),
+      detectOutlookIntent(String(topic)).calendar ? loadCalendarSnapshot() : SKIPPED_CALENDAR,
+    ]);
+    const liveCrmContext = crmContext + calendar.block;
 
     const completion = await azure.chat.completions.create({
       model: modelConfig.deployment,

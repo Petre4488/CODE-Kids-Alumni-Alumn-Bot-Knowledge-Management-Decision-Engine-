@@ -12,8 +12,11 @@ import type { ChatNotes } from '../../hooks/useChatNotes';
 import type { ActionPlans } from '../../hooks/useActionPlans';
 import type { DocExports } from '../../hooks/useDocExports';
 import type { AskChat } from '../../hooks/useAskChat';
+import type { MeetingProposals } from '../../hooks/useMeetingProposals';
 import { ActionPlanCard } from './ActionPlanCard';
 import { DocExportCard } from './DocExportCard';
+import { MeetingProposalCard } from './MeetingProposalCard';
+import { MailProposalCard } from './MailProposalCard';
 import { NoteProposalCard } from './NoteProposalCard';
 import { MessageMeta } from './MessageMeta';
 
@@ -27,9 +30,10 @@ interface MessageBubbleProps {
   plans: ActionPlans;
   docs: DocExports;
   ask: AskChat;
+  meetings: MeetingProposals;
 }
 
-export function MessageBubble({ msg, people, projects, onNavigateTab, core, notes, plans, docs, ask }: MessageBubbleProps) {
+export function MessageBubble({ msg, people, projects, onNavigateTab, core, notes, plans, docs, ask, meetings }: MessageBubbleProps) {
   const {
     loading,
   } = core;
@@ -83,8 +87,13 @@ export function MessageBubble({ msg, people, projects, onNavigateTab, core, note
           />
         )}
 
-        {/* CARD EXPORT WORD (.docx) / EXCEL (.xlsx) */}
+        {msg.meetingProposal && (
+          <MeetingProposalCard msg={msg} proposal={msg.meetingProposal} meetings={meetings} />
+        )}
+
         {/* CARD EXPORT WORD (.docx) / EXCEL (.xlsx) CU PREVIEW & EDITARE */}
+        {msg.mailProposal && <MailProposalCard proposal={msg.mailProposal} />}
+
         {effectiveDocExport && (
           <DocExportCard
             msg={msg}

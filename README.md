@@ -157,6 +157,7 @@ Deoarece sistemul lucrează cu regulamente interne, date despre minori și deciz
 │   │       └── [id]/route.ts        # Încărcare, redenumire, update & ștergere sesiune
 │   ├── components/
 │   │   ├── ExcalidrawDiagram.tsx    # Conversie Mermaid -> Excalidraw + localStorage + Export
+│   │   ├── workspace/export/        # Dialogul Export Gantt (PDF direct / SVG: interval, departamente, proiecte, task-uri)
 │   │   └── StatsChart.tsx           # Grafice interactive Recharts (Bar/Line/Pie) + CSV
 │   ├── lib/
 │   │   ├── model-router.ts          # Logica Rapid / Analitic / Deep Think + Verification Gate
